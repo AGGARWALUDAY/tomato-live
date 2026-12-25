@@ -1,7 +1,24 @@
 import { actorRequest } from "../modules/evaluation/routes.js";
+import {
+  createOrderBody,
+  idempotencyKey,
+  transitionBody,
+} from "../modules/orders/contracts.js";
 import { z } from "zod";
 
 const bearerAuth = [{ bearerAuth: [] }];
+const orderIdParameter = {
+  name: "id",
+  in: "path",
+  required: true,
+  schema: { type: "string", format: "uuid" },
+};
+const orderResponse = {
+  description: "Order details. total and unit_price are in paise.",
+  content: {
+    "application/json": { schema: { $ref: "#/components/schemas/Order" } },
+  },
+};
 const errorResponse = (description: string) => ({
   description,
   content: {
@@ -101,9 +118,75 @@ export const openApi = {
   info: {
     title: "Tomato Live API",
     version: "0.1.0",
-    description: "Infrastructure, authentication, and evaluation endpoints.",
+    description:
+      "Infrastructure, authentication, orders, and evaluation endpoints.",
   },
   paths: {
+    "/api/orders": {
+      post: {
+        summary: "Create an order as a customer",
+        description:
+          "Replaying the same key and order details returns the original 201 response.",
+        security: bearerAuth,
+        parameters: [
+          {
+            name: "Idempotency-Key",
+            in: "header",
+            required: true,
+            schema: z.toJSONSchema(idempotencyKey),
+          },
+        ],
+        requestBody: jsonRequest(
+          z.toJSONSchema(createOrderBody, { io: "input" }),
+        ),
+        responses: {
+          201: {
+            ...orderResponse,
+            headers: { Location: { schema: { type: "string" } } },
+          },
+          400: errorResponse("Invalid input"),
+          401: errorResponse("Authentication required"),
+          403: errorResponse("Customer role required"),
+          404: errorResponse("Restaurant unavailable"),
+          409: errorResponse(
+            "Key was already used with different order details",
+          ),
+          422: errorResponse("Invalid menu items or total"),
+        },
+      },
+    },
+    "/api/orders/{id}": {
+      get: {
+        summary: "Read the current order as an authorized participant or admin",
+        security: bearerAuth,
+        parameters: [orderIdParameter],
+        responses: {
+          200: orderResponse,
+          400: errorResponse("Invalid order ID"),
+          401: errorResponse("Authentication required"),
+          403: errorResponse("Access denied"),
+          404: errorResponse("Order unavailable"),
+        },
+      },
+    },
+    "/api/orders/{id}/status": {
+      post: {
+        summary: "Change order status",
+        description:
+          "Restaurant acceptance requires successful payment. Moving to READY queues dispatch in the same transaction.",
+        security: bearerAuth,
+        parameters: [orderIdParameter],
+        requestBody: jsonRequest(z.toJSONSchema(transitionBody)),
+        responses: {
+          200: orderResponse,
+          400: errorResponse("Invalid input"),
+          401: errorResponse("Authentication required"),
+          403: errorResponse("Access denied"),
+          404: errorResponse("Order unavailable"),
+          409: errorResponse("Payment required or illegal transition"),
+        },
+      },
+    },
     "/api/auth/register": {
       post: {
         summary: "Register a customer",
@@ -266,6 +349,52 @@ export const openApi = {
       bearerAuth: { type: "http", scheme: "bearer", bearerFormat: "JWT" },
     },
     schemas: {
+      Order: {
+        type: "object",
+        required: [
+          "id",
+          "customer_id",
+          "restaurant_id",
+          "status",
+          "payment_status",
+          "total",
+          "currency",
+          "items",
+          "delivery_location",
+          "version",
+          "created_at",
+          "updated_at",
+        ],
+        properties: {
+          id: { type: "string", format: "uuid" },
+          customer_id: { type: "string", format: "uuid" },
+          restaurant_id: { type: "string", format: "uuid" },
+          status: z.toJSONSchema(transitionBody.shape.status),
+          payment_status: {
+            enum: ["PENDING", "SUCCEEDED", "REFUND_PENDING", "REFUNDED"],
+          },
+          total: { type: "integer", minimum: 1 },
+          currency: { const: "INR" },
+          delivery_location: z.toJSONSchema(
+            createOrderBody.shape.delivery_location,
+          ),
+          items: {
+            type: "array",
+            items: {
+              type: "object",
+              required: ["menu_item_id", "quantity", "unit_price"],
+              properties: {
+                menu_item_id: { type: "string", format: "uuid" },
+                quantity: { type: "integer" },
+                unit_price: { type: "integer" },
+              },
+            },
+          },
+          version: { type: "integer", minimum: 1 },
+          created_at: { type: "string", format: "date-time" },
+          updated_at: { type: "string", format: "date-time" },
+        },
+      },
       Error: {
         type: "object",
         required: ["error"],

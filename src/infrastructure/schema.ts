@@ -5,10 +5,13 @@ import {
   doublePrecision,
   index,
   integer,
+  jsonb,
   pgEnum,
   pgTable,
+  primaryKey,
   text,
   timestamp,
+  uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
 
@@ -89,3 +92,178 @@ export const serviceHeartbeats = pgTable("service_heartbeats", {
   service: text("service").primaryKey(),
   lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).notNull(),
 });
+
+export const orderStatuses = [
+  "PLACED",
+  "ACCEPTED",
+  "READY",
+  "PICKED_UP",
+  "DELIVERED",
+  "CANCELLED",
+] as const;
+export const orderStatus = pgEnum("order_status", orderStatuses);
+export const paymentStatus = pgEnum("payment_status", [
+  "PENDING",
+  "SUCCEEDED",
+  "REFUND_PENDING",
+  "REFUNDED",
+]);
+export const assignmentStatus = pgEnum("assignment_status", [
+  "ACTIVE",
+  "DELIVERED",
+  "CANCELLED",
+  "RELEASED",
+]);
+export const dispatchJobStatus = pgEnum("dispatch_job_status", [
+  "PENDING",
+  "RUNNING",
+  "COMPLETED",
+  "FAILED",
+  "CANCELLED",
+]);
+
+export const orders = pgTable(
+  "orders",
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    customerId: uuid("customer_id")
+      .notNull()
+      .references(() => users.id),
+    restaurantId: uuid("restaurant_id")
+      .notNull()
+      .references(() => restaurants.id),
+    status: orderStatus().notNull().default("PLACED"),
+    paymentStatus: paymentStatus("payment_status").notNull().default("PENDING"),
+    total: integer().notNull(),
+    deliveryLat: doublePrecision("delivery_lat").notNull(),
+    deliveryLng: doublePrecision("delivery_lng").notNull(),
+    version: integer().notNull().default(1),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [check("orders_total_positive", sql`${table.total} > 0`)],
+);
+
+export const orderItems = pgTable(
+  "order_items",
+  {
+    orderId: uuid("order_id")
+      .notNull()
+      .references(() => orders.id),
+    menuItemId: uuid("menu_item_id")
+      .notNull()
+      .references(() => menuItems.id),
+    quantity: integer().notNull(),
+    unitPrice: integer("unit_price").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.orderId, table.menuItemId] }),
+    check(
+      "order_items_positive",
+      sql`${table.quantity} > 0 and ${table.unitPrice} > 0`,
+    ),
+  ],
+);
+
+export const idempotencyKeys = pgTable(
+  "idempotency_keys",
+  {
+    customerId: uuid("customer_id")
+      .notNull()
+      .references(() => users.id),
+    key: text().notNull(),
+    requestHash: text("request_hash").notNull(),
+    response: jsonb(),
+  },
+  (table) => [primaryKey({ columns: [table.customerId, table.key] })],
+);
+
+export const assignments = pgTable(
+  "assignments",
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    orderId: uuid("order_id")
+      .notNull()
+      .references(() => orders.id),
+    riderId: uuid("rider_id")
+      .notNull()
+      .references(() => riders.id),
+    status: assignmentStatus().notNull().default("ACTIVE"),
+    assignedAt: timestamp("assigned_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    endedAt: timestamp("ended_at", { withTimezone: true }),
+  },
+  (table) => [
+    uniqueIndex("assignments_one_active_per_order")
+      .on(table.orderId)
+      .where(sql`${table.status} = 'ACTIVE'`),
+    index("assignments_order_rider_idx").on(table.orderId, table.riderId),
+  ],
+);
+
+export const orderHistory = pgTable(
+  "order_history",
+  {
+    orderId: uuid("order_id")
+      .notNull()
+      .references(() => orders.id),
+    version: integer().notNull(),
+    previousStatus: orderStatus("previous_status"),
+    status: orderStatus().notNull(),
+    actorId: uuid("actor_id")
+      .notNull()
+      .references(() => users.id),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [primaryKey({ columns: [table.orderId, table.version] })],
+);
+
+export const dispatchJobs = pgTable(
+  "dispatch_jobs",
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    orderId: uuid("order_id")
+      .notNull()
+      .references(() => orders.id),
+    type: text().notNull(),
+    payload: jsonb().notNull().default({}),
+    status: dispatchJobStatus().notNull().default("PENDING"),
+    runAt: timestamp("run_at", { withTimezone: true }).notNull().defaultNow(),
+    leaseUntil: timestamp("lease_until", { withTimezone: true }),
+    attempts: integer().notNull().default(0),
+  },
+  (table) => [
+    index("dispatch_jobs_due_idx").on(table.status, table.runAt),
+    index("dispatch_jobs_order_idx").on(table.orderId),
+  ],
+);
+
+export const outboxEvents = pgTable(
+  "outbox_events",
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    orderId: uuid("order_id")
+      .notNull()
+      .references(() => orders.id),
+    version: integer().notNull(),
+    eventType: text("event_type").notNull(),
+    payload: jsonb().notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    publishedAt: timestamp("published_at", { withTimezone: true }),
+  },
+  (table) => [
+    uniqueIndex("outbox_order_version_idx").on(table.orderId, table.version),
+    index("outbox_unpublished_idx")
+      .on(table.createdAt)
+      .where(sql`${table.publishedAt} is null`),
+  ],
+);

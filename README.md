@@ -51,6 +51,41 @@ On the evaluation deployment, enable `ENABLE_EVAL=true`. The endpoint accepts th
 
 To run the live auth integration tests, start a stack with eval enabled and an admin seeded. Set `AUTH_TEST_URL`, `ADMIN_EMAIL`, and `ADMIN_PASSWORD` in the test process, then run `npm test -- tests/auth.integration.test.ts`. CI runs these checks against a fresh Compose stack.
 
+## Orders
+
+| Endpoint                      | Behavior                                                                                    |
+| ----------------------------- | ------------------------------------------------------------------------------------------- |
+| `POST /api/orders`            | Creates a `PLACED` order as a customer. Requires `Idempotency-Key`.                         |
+| `GET /api/orders/:id`         | Returns the current order to the customer, the restaurant, the assigned rider, or an admin. |
+| `POST /api/orders/:id/status` | Applies a permitted lifecycle transition. The request body contains `status`.               |
+
+Use menu item IDs from `GET /api/restaurants/:id/menu`. The server calculates `total` in paise using the restaurant's menu prices and stores the unit prices on the order.
+
+```json
+{
+  "restaurant_id": "11111111-1111-4111-8111-111111111111",
+  "items": [
+    { "menu_item_id": "22222222-2222-4222-8222-222222222222", "quantity": 2 }
+  ],
+  "delivery_location": { "lat": 12.97, "lng": 77.59 }
+}
+```
+
+An idempotency key belongs to one customer. Repeating the same request returns the original `201` response and order ID, even after the order moves to a new status. Item order in the request is immaterial. Reusing the key with different order details returns `409`. Use `GET` for the latest order state.
+
+| Transition                      | Authorization and prerequisites              |
+| ------------------------------- | -------------------------------------------- |
+| `PLACED → ACCEPTED`             | Owning restaurant after payment succeeds     |
+| `ACCEPTED → READY`              | Owning restaurant                            |
+| `READY → PICKED_UP → DELIVERED` | Actively assigned rider                      |
+| `PLACED → CANCELLED`            | Owning customer, owning restaurant, or admin |
+| `ACCEPTED → CANCELLED`          | Owning restaurant or admin                   |
+| `READY → CANCELLED`             | Admin                                        |
+
+A paid cancellation records `REFUND_PENDING`. Cancelling a ready order closes its active assignment and cancels pending or running dispatch jobs. Moving to `READY` commits the status, history, outbox event, and first dispatch job together.
+
+The payment webhook arrives in Phase 4 and dispatch job consumption arrives in Phase 6. The Phase 3 integration suite sets payment and assignment fixtures directly in an isolated database. With a test stack running, set `ORDER_TEST_URL`, `ADMIN_EMAIL`, and `ADMIN_PASSWORD` to run `npm test -- tests/orders.integration.test.ts`. If the test stack uses a custom Compose project name, set `ORDER_TEST_COMPOSE_PROJECT` as well.
+
 ## Develop with Node.js
 
 Use Node.js 24 and point `.env` at accessible PostgreSQL and Redis instances. Copy `.env.example` to `.env` as a starting point.

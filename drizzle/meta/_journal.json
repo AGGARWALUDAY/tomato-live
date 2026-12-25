@@ -15,6 +15,13 @@
       "when": 1798191391293,
       "tag": "0001_phase_2_accounts",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798191735214,
+      "tag": "0002_phase_3_orders",
+      "breakpoints": true
     }
   ]
 }
