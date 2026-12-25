@@ -1,32 +1,46 @@
 import { sql } from "drizzle-orm";
+import express from "express";
 import pino from "pino";
 import { createApp } from "./app.js";
 import { loadConfig } from "./config/env.js";
 import { createServices } from "./infrastructure/services.js";
+import { authRoutes } from "./modules/auth/routes.js";
+import { createJwt } from "./modules/auth/security.js";
+import { evaluationRoutes } from "./modules/evaluation/routes.js";
+import { restaurantRoutes } from "./modules/restaurants/routes.js";
 
 const config = loadConfig();
 const logger = pino({ level: config.LOG_LEVEL, name: "tomato-api" });
 const services = createServices(config, logger);
+const jwt = createJwt(config.JWT_SECRET);
+const api = express.Router();
+api.use("/auth", authRoutes(services.db, jwt));
+api.use("/restaurants", restaurantRoutes(services.db, jwt));
+if (config.ENABLE_EVAL) api.use("/eval", evaluationRoutes(services.db, jwt));
 
 void services.redis.connect().catch((err: unknown) => {
   logger.error({ err }, "Redis connection closed");
 });
 
-const app = createApp(logger, {
-  postgres: () => services.db.execute(sql`select 1`),
-  redis: () =>
-    services.redis.sendCommand(["PING"], {
-      timeout: 1_500,
-    }),
-  async worker() {
-    const result = await services.db.execute(sql`
+const app = createApp(
+  logger,
+  {
+    postgres: () => services.db.execute(sql`select 1`),
+    redis: () =>
+      services.redis.sendCommand(["PING"], {
+        timeout: 1_500,
+      }),
+    async worker() {
+      const result = await services.db.execute(sql`
       select 1 from service_heartbeats
       where service = 'worker' and last_seen_at >= clock_timestamp() - interval '20 seconds'
     `);
-    if (result.rowCount !== 1)
-      throw new Error("Worker heartbeat is stale or missing");
+      if (result.rowCount !== 1)
+        throw new Error("Worker heartbeat is stale or missing");
+    },
   },
-});
+  api,
+);
 const server = app.listen(config.PORT, config.HOST, () => {
   logger.info({ host: config.HOST, port: config.PORT }, "API listening");
 });

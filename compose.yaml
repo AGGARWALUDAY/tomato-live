@@ -1,12 +1,15 @@
 x-app: &app
   image: tomato-live:local
   build: .
-  environment:
+  environment: &app-env
+    NODE_ENV: ${NODE_ENV:-development}
     HOST: 0.0.0.0
     PORT: 3000
     DATABASE_URL: ${COMPOSE_DATABASE_URL:-postgresql://tomato:tomato_local@postgres:5432/tomato_live}
     REDIS_URL: redis://redis:6379
     LOG_LEVEL: ${LOG_LEVEL:-info}
+    JWT_SECRET: ${JWT_SECRET:-tomato-local-only-jwt-signing-key-change-me}
+    ENABLE_EVAL: ${ENABLE_EVAL:-false}
 
 services:
   postgres:
@@ -43,6 +46,10 @@ services:
       retries: 15
   migrate:
     <<: *app
+    environment:
+      <<: *app-env
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
     command: ["node", "dist/migrate.js"]
     depends_on:
       postgres:

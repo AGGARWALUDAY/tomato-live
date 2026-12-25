@@ -22,8 +22,10 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@node-rs/argon2": "^2.2.2",
     "drizzle-orm": "^0.45.1",
     "express": "^5.1.0",
+    "jose": "^6.3.1",
     "pg": "^8.16.3",
     "pino": "^10.1.0",
     "redis": "^5.10.0",

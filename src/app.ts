@@ -3,6 +3,7 @@ import express, { type ErrorRequestHandler } from "express";
 import type { Logger } from "pino";
 import swaggerUi from "swagger-ui-express";
 import { openApi } from "./infrastructure/openapi.js";
+import { ApiError } from "./modules/http/errors.js";
 
 type Checks = {
   postgres: () => Promise<unknown>;
@@ -10,7 +11,11 @@ type Checks = {
   worker: () => Promise<unknown>;
 };
 
-export function createApp(logger: Logger, checks: Checks) {
+export function createApp(
+  logger: Logger,
+  checks: Checks,
+  api?: express.Router,
+) {
   const app = express();
   app.disable("x-powered-by");
 
@@ -72,6 +77,8 @@ export function createApp(logger: Logger, checks: Checks) {
     }),
   );
 
+  if (api) app.use("/api", api);
+
   app.use((_req, res) => {
     res.status(404).json({
       error: {
@@ -88,6 +95,36 @@ export function createApp(logger: Logger, checks: Checks) {
       return;
     }
     const requestId = res.getHeader("X-Request-Id");
+    if (err instanceof ApiError) {
+      if (err.status === 401) res.set("WWW-Authenticate", "Bearer");
+      res.status(err.status).json({
+        error: { code: err.code, message: err.message, request_id: requestId },
+      });
+      return;
+    }
+    if (err instanceof Error && "type" in err) {
+      if (
+        err.type === "entity.parse.failed" ||
+        err.type === "entity.too.large" ||
+        err.type === "charset.unsupported" ||
+        err.type === "encoding.unsupported"
+      ) {
+        const status =
+          err.type === "entity.too.large"
+            ? 413
+            : err.type === "entity.parse.failed"
+              ? 400
+              : 415;
+        res.status(status).json({
+          error: {
+            code: "INVALID_BODY",
+            message: "The request body could not be processed.",
+            request_id: requestId,
+          },
+        });
+        return;
+      }
+    }
     logger.error({ err, request_id: requestId }, "Unhandled request error");
     res.status(500).json({
       error: {
