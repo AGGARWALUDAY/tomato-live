@@ -12,8 +12,12 @@ export const email = z
   .max(254)
   .transform((value) => value.toLowerCase());
 export type Role = (typeof roles)[number];
-export type Actor = { id: string; role: Role };
-const claims = z.object({ sub: z.uuid(), role: z.enum(roles) });
+export type Actor = { id: string; role: Role; evaluation?: boolean };
+const claims = z.object({
+  sub: z.uuid(),
+  role: z.enum(roles),
+  evaluation: z.literal(true).optional(),
+});
 const issuer = "tomato-live";
 const audience = "tomato-live-api";
 
@@ -42,13 +46,16 @@ export function createJwt(secret: string) {
   const key = new TextEncoder().encode(secret);
   return {
     issue(actor: Actor) {
-      return new SignJWT({ role: actor.role })
+      return new SignJWT({
+        role: actor.role,
+        evaluation: actor.evaluation ? true : undefined,
+      })
         .setProtectedHeader({ alg: "HS256", typ: "JWT" })
         .setIssuer(issuer)
         .setAudience(audience)
         .setSubject(actor.id)
         .setIssuedAt()
-        .setExpirationTime("15m")
+        .setExpirationTime(actor.evaluation ? "24h" : "15m")
         .sign(key);
     },
     authenticate: (async (req, res, next) => {
@@ -69,8 +76,8 @@ export function createJwt(secret: string) {
           typ: "JWT",
           requiredClaims: ["exp", "sub"],
         });
-        const { sub, role } = claims.parse(payload);
-        res.locals.actor = { id: sub, role } satisfies Actor;
+        const { sub, role, evaluation } = claims.parse(payload);
+        res.locals.actor = { id: sub, role, evaluation } satisfies Actor;
       } catch {
         throw new ApiError(
           401,

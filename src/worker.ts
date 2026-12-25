@@ -24,6 +24,15 @@ logger.info("Worker started");
 try {
   while (!shutdown.signal.aborted) {
     try {
+      // Commands are rejected while the initial Redis connection is opening.
+      if (!services.redis.isReady) {
+        await sleep(500, undefined, { signal: shutdown.signal }).catch(
+          (err: unknown) => {
+            if (!shutdown.signal.aborted) throw err;
+          },
+        );
+        continue;
+      }
       await locations.removeStale();
       const databaseClock = sql`clock_timestamp()`;
       await services.db

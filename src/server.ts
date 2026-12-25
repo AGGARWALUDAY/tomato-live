@@ -20,7 +20,7 @@ const jwt = createJwt(config.JWT_SECRET);
 const locations = createRiderLocations(services.redis);
 const api = express.Router();
 api.use("/auth", authRoutes(services.db, jwt));
-api.use("/orders", orderRoutes(services.db, jwt));
+api.use("/orders", orderRoutes(services.db, jwt, config.ENABLE_EVAL));
 api.use("/payments", paymentRoutes(services.db, config.PAYMENT_WEBHOOK_SECRET));
 api.use("/restaurants", restaurantRoutes(services.db, jwt));
 api.use("/riders", riderRoutes(locations, jwt));

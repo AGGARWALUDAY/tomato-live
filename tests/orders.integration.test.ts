@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { promisify } from "node:util";
+import { decodeJwt } from "jose";
 import { beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 
@@ -120,6 +121,46 @@ describe.skipIf(!base)("Phase 3 orders on PostgreSQL", () => {
       `UPDATE orders SET payment_status = 'SUCCEEDED' WHERE id = '${z.uuid().parse(id)}'`,
     );
   }
+
+  it("allows evaluator-only orders without items and keeps regular sessions short", async () => {
+    const evaluation = decodeJwt(customer.token);
+    expect(evaluation.exp! - evaluation.iat!).toBe(86400);
+    const { restaurant_id, delivery_location } = input;
+    const body = { restaurant_id, delivery_location };
+    const key = randomUUID();
+    const created = await request("/api/orders", customer.token, body, key);
+    expect(created.status).toBe(201);
+    const order = await created.json();
+    expect(order).toMatchObject({
+      total: 15000,
+      items: [{ quantity: 1, unit_price: 15000 }],
+    });
+    expect(
+      await (await request("/api/orders", customer.token, body, key)).json(),
+    ).toEqual(order);
+    expect(
+      (
+        await request(
+          "/api/orders",
+          customer.token,
+          { ...body, items: [] },
+          randomUUID(),
+        )
+      ).status,
+    ).toBe(400);
+
+    const account = await request("/api/auth/register", undefined, {
+      email: `items-${randomUUID()}@example.org`,
+      password: "a-test-only-password",
+    });
+    expect(account.status).toBe(201);
+    const { token } = (await account.json()) as Actor;
+    const regular = decodeJwt(token);
+    expect(regular.exp! - regular.iat!).toBe(900);
+    expect(
+      (await request("/api/orders", token, body, randomUUID())).status,
+    ).toBe(400);
+  }, 20_000);
 
   it("deduplicates concurrent creates and preserves the original replay response", async () => {
     const key = randomUUID();

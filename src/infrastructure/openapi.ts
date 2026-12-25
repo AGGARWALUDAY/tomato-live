@@ -1,6 +1,7 @@
 import { actorRequest } from "../modules/evaluation/routes.js";
 import {
   createOrderBody,
+  evaluatorOrderBody,
   idempotencyKey,
   transitionBody,
 } from "../modules/orders/contracts.js";
@@ -210,7 +211,12 @@ export const openApi = {
           },
         ],
         requestBody: jsonRequest(
-          z.toJSONSchema(createOrderBody, { io: "input" }),
+          z.toJSONSchema(
+            evaluatorOrderBody.describe(
+              "Items are required for registered customers. Evaluator customers can omit items when ordering from an evaluator restaurant.",
+            ),
+            { io: "input" },
+          ),
         ),
         responses: {
           201: {

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import {
   assignments,
@@ -11,6 +11,7 @@ import {
   orders,
   outboxEvents,
   restaurants,
+  users,
 } from "../../infrastructure/schema.js";
 import { type Actor, requireOwner } from "../auth/security.js";
 import { ApiError } from "../http/errors.js";
@@ -77,9 +78,11 @@ export function createOrder(
   key: string,
   input: CreateOrder,
 ) {
-  const requestedItems = [...input.items].sort((a, b) =>
-    a.menu_item_id.localeCompare(b.menu_item_id),
-  );
+  const requestedItems =
+    input.items &&
+    [...input.items].sort((a, b) =>
+      a.menu_item_id.localeCompare(b.menu_item_id),
+    );
   const canonicalRequest = { ...input, items: requestedItems };
   const requestHash = createHash("sha256")
     .update(JSON.stringify(canonicalRequest))
@@ -120,6 +123,25 @@ export function createOrder(
       .where(eq(restaurants.id, input.restaurant_id));
     if (!restaurant)
       throw new ApiError(404, "NOT_FOUND", "Restaurant unavailable.");
+    const fixture = !requestedItems
+      ? await tx
+          .select({ menu_item_id: menuItems.id })
+          .from(menuItems)
+          .innerJoin(users, eq(users.id, menuItems.restaurantId))
+          .where(
+            and(eq(menuItems.restaurantId, restaurant.id), isNull(users.email)),
+          )
+          .orderBy(menuItems.id)
+          .limit(1)
+      : [];
+    const selectedItems =
+      requestedItems ?? fixture.map((item) => ({ ...item, quantity: 1 }));
+    if (!selectedItems.length)
+      throw new ApiError(
+        400,
+        "INVALID_INPUT",
+        "Items are required for this restaurant.",
+      );
     const prices = await tx
       .select({ id: menuItems.id, price: menuItems.price })
       .from(menuItems)
@@ -128,12 +150,12 @@ export function createOrder(
           eq(menuItems.restaurantId, restaurant.id),
           inArray(
             menuItems.id,
-            requestedItems.map((item) => item.menu_item_id),
+            selectedItems.map((item) => item.menu_item_id),
           ),
         ),
       );
     const priceById = new Map(prices.map(({ id, price }) => [id, price]));
-    const items = requestedItems.map((item) => {
+    const items = selectedItems.map((item) => {
       const price = priceById.get(item.menu_item_id);
       if (price === undefined)
         throw new ApiError(

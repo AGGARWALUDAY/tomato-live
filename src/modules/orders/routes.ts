@@ -4,6 +4,7 @@ import { type Actor, createJwt, requireRole } from "../auth/security.js";
 import { validate } from "../http/errors.js";
 import {
   createOrderBody,
+  evaluatorOrderBody,
   idempotencyKey,
   orderId,
   transitionBody,
@@ -13,6 +14,7 @@ import { changeOrderStatus, createOrder, getOrder } from "./service.js";
 export function orderRoutes(
   db: NodePgDatabase,
   jwt: ReturnType<typeof createJwt>,
+  enableEval: boolean,
 ) {
   const router = express.Router();
   const json = express.json({ limit: "16kb" });
@@ -24,13 +26,12 @@ export function orderRoutes(
     json,
     async (req, res) => {
       const key = validate(idempotencyKey, req.get("Idempotency-Key"));
-      const input = validate(createOrderBody, req.body);
-      const order = await createOrder(
-        db,
-        res.locals.actor as Actor,
-        key,
-        input,
+      const actor = res.locals.actor as Actor;
+      const input = validate(
+        enableEval && actor.evaluation ? evaluatorOrderBody : createOrderBody,
+        req.body,
       );
+      const order = await createOrder(db, actor, key, input);
       res.location(`/api/orders/${order.id}`).status(201).json(order);
     },
   );

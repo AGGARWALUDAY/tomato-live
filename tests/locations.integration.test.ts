@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { randomInt, randomUUID } from "node:crypto";
 import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 
@@ -85,7 +85,25 @@ async function nearby(origin: Coordinates, radiusKm: number, limit: number) {
 
 describe.skipIf(!base)("Phase 5 locations on Redis and PostgreSQL", () => {
   it("seeds evaluators, ingests owned rider pings, and finds eligible riders in distance order", async () => {
-    const origin = { lat: 15.3, lng: 75.6 };
+    const origin = JSON.parse(
+      await redis(
+        "EVAL",
+        `
+      local start = tonumber(ARGV[1])
+      for offset = 0, 31 do
+        local cell = (start + offset) % 34000
+        local lat = (cell % 100) - 50
+        local lng = math.floor(cell / 100) - 170
+        local nearby = redis.call('GEOSEARCH', KEYS[1], 'FROMLONLAT', lng, lat, 'BYRADIUS', 5, 'KM', 'COUNT', 1, 'ANY')
+        if #nearby == 0 then return cjson.encode({lat = lat, lng = lng}) end
+      end
+      return redis.error_reply('Could not locate an unused test area')
+    `,
+        "1",
+        geoKey,
+        String(randomInt(34000)),
+      ),
+    ) as Coordinates;
     const fixture = await post("/api/eval/actors", {
       riders: 27,
       customers: 1,

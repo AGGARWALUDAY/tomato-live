@@ -1,0 +1,64 @@
+services:
+  - type: web
+    name: tomato-live-api
+    runtime: docker
+    plan: 0.5c-512mb
+    region: singapore
+    healthCheckPath: /health
+    preDeployCommand: node dist/migrate.js
+    envVars:
+      - fromGroup: tomato-live-runtime
+      - key: DATABASE_URL
+        fromDatabase:
+          name: tomato-live-db
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: tomato-live-redis
+          property: connectionString
+      - key: ENABLE_EVAL
+        value: "true"
+      - key: PAYMENT_WEBHOOK_SECRET
+        sync: false
+      - key: ADMIN_EMAIL
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+  - type: worker
+    name: tomato-live-worker
+    runtime: docker
+    dockerCommand: node dist/worker.js
+    plan: 0.5c-512mb
+    region: singapore
+    envVars:
+      - fromGroup: tomato-live-runtime
+      - key: DATABASE_URL
+        fromDatabase:
+          name: tomato-live-db
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: tomato-live-redis
+          property: connectionString
+  - type: keyvalue
+    name: tomato-live-redis
+    plan: 256mb
+    region: singapore
+    ipAllowList: []
+    maxmemoryPolicy: noeviction
+
+databases:
+  - name: tomato-live-db
+    plan: basic-256mb
+    region: singapore
+    ipAllowList: []
+
+envVarGroups:
+  - name: tomato-live-runtime
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: JWT_SECRET
+        generateValue: true

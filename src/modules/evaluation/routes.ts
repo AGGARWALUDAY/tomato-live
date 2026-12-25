@@ -86,7 +86,7 @@ export function evaluationRoutes(
 
     const withToken = async (actor: Actor) => ({
       id: actor.id,
-      token: await jwt.issue(actor),
+      token: await jwt.issue({ ...actor, evaluation: true }),
     });
     const [riderResults, restaurantResults, customerResults] =
       await Promise.all([

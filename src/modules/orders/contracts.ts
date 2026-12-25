@@ -27,5 +27,8 @@ export const transitionBody = z.strictObject({
   status: z.enum(orderStatuses),
 });
 
-export type CreateOrder = z.infer<typeof createOrderBody>;
+export const evaluatorOrderBody = createOrderBody.extend({
+  items: createOrderBody.shape.items.optional(),
+});
+export type CreateOrder = z.infer<typeof evaluatorOrderBody>;
 export type OrderStatus = (typeof orderStatuses)[number];

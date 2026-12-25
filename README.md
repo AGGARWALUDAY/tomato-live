@@ -20,7 +20,7 @@ Compose starts PostgreSQL and Redis, runs migrations, and launches the API and w
 | `GET /docs/`        | Swagger UI                                                  |
 | `GET /openapi.json` | OpenAPI 3.1 specification                                   |
 
-The Phase 1 worker writes a heartbeat every five seconds. Dispatch job consumption begins in Phase 6.
+The worker writes a heartbeat every five seconds. In the implementation roadmap, early deployment is Phase 5, rider locations are Phase 6, and dispatch is Phase 7.
 
 ## Authentication and evaluation
 
@@ -33,7 +33,7 @@ The Phase 1 worker writes a heartbeat every five seconds. Dispatch job consumpti
 | `GET /api/restaurants/:id/menu` | Customers and admins can read menus, and restaurants can read their own |
 | `POST /api/eval/actors`         | Creates evaluator actors when `ENABLE_EVAL=true`                        |
 
-Register, login, and refresh return `user`, `token`, and `refresh_token`. Send the access token as `Authorization: Bearer <token>`. Access tokens expire in 15 minutes. Refresh sessions last seven days from login or registration. Rotation invalidates the previous refresh token and preserves the original session expiry. After logout, an issued access token remains valid until it expires.
+Register, login, and refresh return `user`, `token`, and `refresh_token`. Send the access token as `Authorization: Bearer <token>`. Regular access tokens expire in 15 minutes. Tokens issued by the evaluator hook expire in 24 hours. Refresh sessions last seven days from login or registration. Rotation invalidates the previous refresh token and preserves the original session expiry. After logout, an issued access token remains valid until it expires.
 
 Set both `ADMIN_EMAIL` and `ADMIN_PASSWORD` for the migration process to seed the admin account. Run migrations before exposing public registration. Re-running the seed preserves the existing admin password. The seed fails if the configured email belongs to another role. Use a deployment-specific `JWT_SECRET` in production. The Compose default secret is for local development.
 
@@ -73,6 +73,8 @@ Use menu item IDs from `GET /api/restaurants/:id/menu`. The server calculates `t
 
 An idempotency key belongs to one customer. Repeating the same request returns the original `201` response and order ID, even after the order moves to a new status. Item order in the request is immaterial. Reusing the key with different order details returns `409`. Use `GET` for the latest order state.
 
+When `ENABLE_EVAL=true`, a customer from the evaluator hook can omit `items` for an evaluator restaurant. The server adds one seeded menu item and calculates its total from the menu. Registered customers must supply at least one item.
+
 | Transition                      | Authorization and prerequisites              |
 | ------------------------------- | -------------------------------------------- |
 | `PLACED → ACCEPTED`             | Owning restaurant after payment succeeds     |
@@ -84,7 +86,7 @@ An idempotency key belongs to one customer. Repeating the same request returns t
 
 A paid cancellation records `REFUND_PENDING`. Cancelling a ready order closes its active assignment and cancels pending or running dispatch jobs. Moving to `READY` commits the status, history, outbox event, and first dispatch job together.
 
-Dispatch job consumption arrives in Phase 6. The order integration suite sets payment and assignment fixtures directly in an isolated database. With a test stack running, set `ORDER_TEST_URL`, `ADMIN_EMAIL`, and `ADMIN_PASSWORD` to run `npm test -- tests/orders.integration.test.ts`. If the test stack uses a custom Compose project name, set `ORDER_TEST_COMPOSE_PROJECT` as well.
+Dispatch job consumption arrives in Phase 7. The order integration suite sets payment and assignment fixtures directly in an isolated database. With a test stack running, set `ORDER_TEST_URL`, `ADMIN_EMAIL`, and `ADMIN_PASSWORD` to run `npm test -- tests/orders.integration.test.ts`. If the test stack uses a custom Compose project name, set `ORDER_TEST_COMPOSE_PROJECT` as well.
 
 ## Payments
 
@@ -113,7 +115,7 @@ Send `POST /api/riders/:id/location` every five seconds using the rider's bearer
 
 Redis stores the latest fix and presence timestamp along with the GEO index. A rider is excluded from searches at 60 seconds without a ping, and the worker removes stale entries in bounded batches. A new ping restores presence.
 
-The dispatch-facing `findNearbyRiders` function defaults to a 5 km radius. It expands the candidate set as needed, skips offline, disabled, and full riders, and returns eligible candidates in distance order. Phase 6 handles slot reservation and checks eligibility again when issuing an offer.
+The dispatch-facing `findNearbyRiders` function defaults to a 5 km radius. It expands the candidate set as needed, skips offline, disabled, and full riders, and returns eligible candidates in distance order. Phase 7 handles slot reservation and checks eligibility again when issuing an offer.
 
 To run the location integration suite, start an isolated Compose stack with evaluator access enabled, set `LOCATION_TEST_URL` to its API URL, and run `npm test -- tests/locations.integration.test.ts`. Set `LOCATION_TEST_COMPOSE_PROJECT` if the stack uses a custom Compose project name.
 
@@ -138,6 +140,8 @@ npm run build
 ```
 
 ## Deploy
+
+The [Render Blueprint](render.yaml) defines an always-on HTTPS API and background worker, private PostgreSQL, and private Redis-compatible Key Value. The API's pre-deploy step applies migrations and seeds the admin. The Blueprint uses paid services. Connect the repository to the intended Render workspace, review the plan, and provide `ADMIN_EMAIL`, `ADMIN_PASSWORD`, and the evaluator's `PAYMENT_WEBHOOK_SECRET` at creation. Verify the provisioned HTTPS URL with `/ready` and `/docs/` before recording it as the live deployment. [Render Blueprint documentation](https://render.com/docs/blueprint-spec)
 
 Run the same image with `node dist/server.js` for the web process and `node dist/worker.js` for the background process. Run `node dist/migrate.js` once per release before starting the new processes. Supply `DATABASE_URL` and `REDIS_URL` through deployment secrets and keep both processes on always-on compute.
 
