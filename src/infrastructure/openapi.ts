@@ -4,6 +4,7 @@ import {
   idempotencyKey,
   transitionBody,
 } from "../modules/orders/contracts.js";
+import { paymentEventBody } from "../modules/payments/contracts.js";
 import { z } from "zod";
 
 const bearerAuth = [{ bearerAuth: [] }];
@@ -122,6 +123,47 @@ export const openApi = {
       "Infrastructure, authentication, orders, and evaluation endpoints.",
   },
   paths: {
+    "/api/payments/webhook": {
+      post: {
+        summary: "Receive a signed mock payment event",
+        description:
+          "Send uncompressed JSON. Sign the exact body bytes prefixed by the Unix timestamp and a period. The signature timestamp must be within 300 seconds.",
+        parameters: [
+          {
+            name: "X-Signature",
+            in: "header",
+            required: true,
+            schema: { type: "string" },
+            description: "t=<unix seconds>,v1=<hex HMAC-SHA256>",
+          },
+        ],
+        requestBody: jsonRequest(
+          z.toJSONSchema(paymentEventBody, { io: "input" }),
+        ),
+        responses: {
+          200: {
+            description:
+              "Payment processed or identical valid delivery acknowledged",
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  required: ["received"],
+                  properties: { received: { const: true } },
+                },
+              },
+            },
+          },
+          400: errorResponse("Invalid body, signature, or timestamp"),
+          404: errorResponse("Order unavailable"),
+          409: errorResponse("Conflicting event ID or an existing payment"),
+          413: errorResponse("Request exceeds the body size limit"),
+          415: errorResponse("Body must be uncompressed JSON"),
+          422: errorResponse("Payment amount does not match the order"),
+          503: errorResponse("Payment signing secret is unconfigured"),
+        },
+      },
+    },
     "/api/orders": {
       post: {
         summary: "Create an order as a customer",

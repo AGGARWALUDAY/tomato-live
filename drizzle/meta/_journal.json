@@ -22,6 +22,13 @@
       "when": 1798191735214,
       "tag": "0002_phase_3_orders",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1798206665503,
+      "tag": "0003_phase_4_payments",
+      "breakpoints": true
     }
   ]
 }

@@ -56,6 +56,9 @@ services:
         condition: service_healthy
   api:
     <<: *app
+    environment:
+      <<: *app-env
+      PAYMENT_WEBHOOK_SECRET: ${PAYMENT_WEBHOOK_SECRET:-}
     restart: unless-stopped
     ports:
       - "${API_BIND_ADDRESS:-127.0.0.1}:${API_PORT:-3000}:3000"

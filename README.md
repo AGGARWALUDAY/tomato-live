@@ -84,7 +84,28 @@ An idempotency key belongs to one customer. Repeating the same request returns t
 
 A paid cancellation records `REFUND_PENDING`. Cancelling a ready order closes its active assignment and cancels pending or running dispatch jobs. Moving to `READY` commits the status, history, outbox event, and first dispatch job together.
 
-The payment webhook arrives in Phase 4 and dispatch job consumption arrives in Phase 6. The Phase 3 integration suite sets payment and assignment fixtures directly in an isolated database. With a test stack running, set `ORDER_TEST_URL`, `ADMIN_EMAIL`, and `ADMIN_PASSWORD` to run `npm test -- tests/orders.integration.test.ts`. If the test stack uses a custom Compose project name, set `ORDER_TEST_COMPOSE_PROJECT` as well.
+Dispatch job consumption arrives in Phase 6. The order integration suite sets payment and assignment fixtures directly in an isolated database. With a test stack running, set `ORDER_TEST_URL`, `ADMIN_EMAIL`, and `ADMIN_PASSWORD` to run `npm test -- tests/orders.integration.test.ts`. If the test stack uses a custom Compose project name, set `ORDER_TEST_COMPOSE_PROJECT` as well.
+
+## Payments
+
+The mock provider sends uncompressed JSON to `POST /api/payments/webhook` with `Content-Type: application/json`.
+
+```json
+{
+  "id": "evt_mock_001",
+  "type": "payment.succeeded",
+  "data": {
+    "order_id": "11111111-1111-4111-8111-111111111111",
+    "amount": 30000
+  }
+}
+```
+
+Set `X-Signature` to `t=<Unix seconds>,v1=<hex HMAC-SHA256>`. Compute the HMAC using `PAYMENT_WEBHOOK_SECRET` over the bytes of `<t>.<raw body>`, including any whitespace in the JSON. Timestamps more than 300 seconds in either direction are rejected. Set the evaluator's secret to `whsec_aiopen_r2_test`. The endpoint returns `503` when the secret is unset.
+
+The amount must equal the order's `total` in paise. A verified payment lets the owning restaurant take the order from `PLACED` to `ACCEPTED`. An identical verified retry within the timestamp window returns `200 {"received":true}` without another payment. An altered payload with the same event ID or a new event ID for an already paid order returns `409`. Payment received after cancellation is recorded and marked `REFUND_PENDING` while the order stays cancelled.
+
+To run the payment integration suite, start a test stack with evaluator access enabled, set `PAYMENT_TEST_URL` and the same `PAYMENT_WEBHOOK_SECRET` in your test process, and run `npm test -- tests/payments.integration.test.ts`.
 
 ## Develop with Node.js
 

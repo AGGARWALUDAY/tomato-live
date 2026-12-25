@@ -267,3 +267,30 @@ export const outboxEvents = pgTable(
       .where(sql`${table.publishedAt} is null`),
   ],
 );
+
+export const paymentEvents = pgTable("payment_events", {
+  eventId: text("event_id").primaryKey(),
+  orderId: uuid("order_id")
+    .notNull()
+    .references(() => orders.id),
+  bodyHash: text("body_hash").notNull(),
+  receivedAt: timestamp("received_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+});
+
+export const payments = pgTable(
+  "payments",
+  {
+    orderId: uuid("order_id")
+      .primaryKey()
+      .references(() => orders.id),
+    eventId: text("event_id")
+      .notNull()
+      .unique()
+      .references(() => paymentEvents.eventId),
+    amount: integer().notNull(),
+    paidAt: timestamp("paid_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [check("payments_amount_positive", sql`${table.amount} > 0`)],
+);

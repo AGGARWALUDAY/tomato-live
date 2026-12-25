@@ -13,6 +13,10 @@ const envSchema = z
       .default("info"),
     DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }),
     REDIS_URL: z.url({ protocol: /^rediss?$/ }),
+    PAYMENT_WEBHOOK_SECRET: z.preprocess(
+      (value) => (value === "" ? undefined : value),
+      z.string().min(1).optional(),
+    ),
     JWT_SECRET: z.string().min(32),
     ENABLE_EVAL: z
       .enum(["true", "false"])

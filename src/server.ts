@@ -8,6 +8,7 @@ import { authRoutes } from "./modules/auth/routes.js";
 import { createJwt } from "./modules/auth/security.js";
 import { evaluationRoutes } from "./modules/evaluation/routes.js";
 import { orderRoutes } from "./modules/orders/routes.js";
+import { paymentRoutes } from "./modules/payments/routes.js";
 import { restaurantRoutes } from "./modules/restaurants/routes.js";
 
 const config = loadConfig();
@@ -17,6 +18,7 @@ const jwt = createJwt(config.JWT_SECRET);
 const api = express.Router();
 api.use("/auth", authRoutes(services.db, jwt));
 api.use("/orders", orderRoutes(services.db, jwt));
+api.use("/payments", paymentRoutes(services.db, config.PAYMENT_WEBHOOK_SECRET));
 api.use("/restaurants", restaurantRoutes(services.db, jwt));
 if (config.ENABLE_EVAL) api.use("/eval", evaluationRoutes(services.db, jwt));
 
