@@ -4,10 +4,12 @@ import pino from "pino";
 import { loadConfig } from "./config/env.js";
 import { serviceHeartbeats } from "./infrastructure/schema.js";
 import { createServices } from "./infrastructure/services.js";
+import { createRiderLocations } from "./modules/riders/location-store.js";
 
 const config = loadConfig();
 const logger = pino({ level: config.LOG_LEVEL, name: "tomato-worker" });
 const services = createServices(config, logger);
+const locations = createRiderLocations(services.redis);
 const shutdown = new AbortController();
 
 process.once("SIGINT", () => shutdown.abort());
@@ -22,9 +24,7 @@ logger.info("Worker started");
 try {
   while (!shutdown.signal.aborted) {
     try {
-      await services.redis.sendCommand(["PING"], {
-        timeout: 1_500,
-      });
+      await locations.removeStale();
       const databaseClock = sql`clock_timestamp()`;
       await services.db
         .insert(serviceHeartbeats)

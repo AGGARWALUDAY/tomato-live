@@ -29,12 +29,13 @@ jobs:
           AUTH_TEST_URL: http://127.0.0.1:3000
           ORDER_TEST_URL: http://127.0.0.1:3000
           PAYMENT_TEST_URL: http://127.0.0.1:3000
+          LOCATION_TEST_URL: http://127.0.0.1:3000
           PAYMENT_WEBHOOK_SECRET: whsec_aiopen_r2_test
         run: |
           docker compose up --build --detach --wait
           curl --fail --silent --show-error --retry 15 --retry-delay 2 http://127.0.0.1:3000/ready
           curl --fail --silent --show-error http://127.0.0.1:3000/docs/ > /dev/null
-          npm test -- tests/auth.integration.test.ts tests/orders.integration.test.ts tests/payments.integration.test.ts
+          npm test -- tests/auth.integration.test.ts tests/orders.integration.test.ts tests/payments.integration.test.ts tests/locations.integration.test.ts
       - name: Print service logs on failure
         if: failure()
         run: docker compose logs --no-color

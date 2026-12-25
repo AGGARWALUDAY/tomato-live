@@ -5,6 +5,7 @@ import {
   transitionBody,
 } from "../modules/orders/contracts.js";
 import { paymentEventBody } from "../modules/payments/contracts.js";
+import { coordinates } from "../modules/riders/contracts.js";
 import { z } from "zod";
 
 const bearerAuth = [{ bearerAuth: [] }];
@@ -123,6 +124,36 @@ export const openApi = {
       "Infrastructure, authentication, orders, and evaluation endpoints.",
   },
   paths: {
+    "/api/riders/{id}/location": {
+      post: {
+        summary: "Update the authenticated rider's position",
+        security: bearerAuth,
+        parameters: [orderIdParameter],
+        requestBody: jsonRequest(z.toJSONSchema(coordinates)),
+        responses: {
+          200: {
+            description: "Latest coordinates and server-assigned heartbeat",
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  required: ["lat", "lng", "last_seen_at", "sequence"],
+                  properties: {
+                    ...z.toJSONSchema(coordinates).properties,
+                    last_seen_at: { type: "string", format: "date-time" },
+                    sequence: { type: "integer" },
+                  },
+                },
+              },
+            },
+          },
+          400: errorResponse("Invalid coordinates or rider ID"),
+          401: errorResponse("Authentication required"),
+          403: errorResponse("Rider token and matching rider ID required"),
+          503: errorResponse("Rider location storage unavailable"),
+        },
+      },
+    },
     "/api/payments/webhook": {
       post: {
         summary: "Receive a signed mock payment event",

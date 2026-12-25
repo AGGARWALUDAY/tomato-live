@@ -10,17 +10,22 @@ import { evaluationRoutes } from "./modules/evaluation/routes.js";
 import { orderRoutes } from "./modules/orders/routes.js";
 import { paymentRoutes } from "./modules/payments/routes.js";
 import { restaurantRoutes } from "./modules/restaurants/routes.js";
+import { createRiderLocations } from "./modules/riders/location-store.js";
+import { riderRoutes } from "./modules/riders/routes.js";
 
 const config = loadConfig();
 const logger = pino({ level: config.LOG_LEVEL, name: "tomato-api" });
 const services = createServices(config, logger);
 const jwt = createJwt(config.JWT_SECRET);
+const locations = createRiderLocations(services.redis);
 const api = express.Router();
 api.use("/auth", authRoutes(services.db, jwt));
 api.use("/orders", orderRoutes(services.db, jwt));
 api.use("/payments", paymentRoutes(services.db, config.PAYMENT_WEBHOOK_SECRET));
 api.use("/restaurants", restaurantRoutes(services.db, jwt));
-if (config.ENABLE_EVAL) api.use("/eval", evaluationRoutes(services.db, jwt));
+api.use("/riders", riderRoutes(locations, jwt));
+if (config.ENABLE_EVAL)
+  api.use("/eval", evaluationRoutes(services.db, jwt, locations));
 
 void services.redis.connect().catch((err: unknown) => {
   logger.error({ err }, "Redis connection closed");

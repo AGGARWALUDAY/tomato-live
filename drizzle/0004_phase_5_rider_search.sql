@@ -1,0 +1,1 @@
+CREATE INDEX "assignments_active_rider_idx" ON "assignments" USING btree ("rider_id") WHERE "assignments"."status" = 'ACTIVE';

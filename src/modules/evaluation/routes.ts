@@ -9,7 +9,9 @@ import {
   users,
 } from "../../infrastructure/schema.js";
 import { type Actor, type Role, createJwt } from "../auth/security.js";
-import { validate } from "../http/errors.js";
+import { ApiError, validate } from "../http/errors.js";
+import { coordinates } from "../riders/contracts.js";
+import type { RiderLocations } from "../riders/location-store.js";
 
 const count = z.number().int().min(0).max(500);
 export const actorRequest = z.strictObject({
@@ -30,6 +32,7 @@ function makeActors(count: number, role: Role): Actor[] {
 export function evaluationRoutes(
   db: NodePgDatabase,
   jwt: ReturnType<typeof createJwt>,
+  locations: RiderLocations,
 ) {
   const router = express.Router();
   router.post("/actors", express.json({ limit: "8kb" }), async (req, res) => {
@@ -66,6 +69,18 @@ export function evaluationRoutes(
             initialLng: input.near.lng,
           })),
         );
+        const [first, ...rest] = riderActors;
+        const location = coordinates.safeParse(input.near);
+        if (location.success) {
+          const fix = ({ id }: Actor) => ({ riderId: id, ...location.data });
+          await locations.record([fix(first), ...rest.map(fix)]).catch(() => {
+            throw new ApiError(
+              503,
+              "LOCATIONS_UNAVAILABLE",
+              "Rider location storage is unavailable.",
+            );
+          });
+        }
       }
     });
 

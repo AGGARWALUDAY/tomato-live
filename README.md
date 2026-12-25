@@ -37,7 +37,7 @@ Register, login, and refresh return `user`, `token`, and `refresh_token`. Send t
 
 Set both `ADMIN_EMAIL` and `ADMIN_PASSWORD` for the migration process to seed the admin account. Run migrations before exposing public registration. Re-running the seed preserves the existing admin password. The seed fails if the configured email belongs to another role. Use a deployment-specific `JWT_SECRET` in production. The Compose default secret is for local development.
 
-On the evaluation deployment, enable `ENABLE_EVAL=true`. The endpoint accepts the brief's exact request and returns only the three actor arrays with their required fields. It creates a discoverable menu item for each restaurant and stores the supplied coordinates as the restaurant location and the rider's initial coordinates. Live rider location ingestion is added in Phase 5. Evaluator actors authenticate with their issued JWTs.
+On the evaluation deployment, enable `ENABLE_EVAL=true`. The endpoint accepts the brief's exact request and returns only the three actor arrays with their required fields. It creates a discoverable menu item for each restaurant and stores the supplied coordinates as the restaurant location and the rider's initial coordinates. For coordinates within the Redis GEO latitude range, riders start online at that location and need to ping to stay online. Evaluator actors authenticate with their issued JWTs.
 
 ```json
 {
@@ -106,6 +106,16 @@ Set `X-Signature` to `t=<Unix seconds>,v1=<hex HMAC-SHA256>`. Compute the HMAC u
 The amount must equal the order's `total` in paise. A verified payment lets the owning restaurant take the order from `PLACED` to `ACCEPTED`. An identical verified retry within the timestamp window returns `200 {"received":true}` without another payment. An altered payload with the same event ID or a new event ID for an already paid order returns `409`. Payment received after cancellation is recorded and marked `REFUND_PENDING` while the order stays cancelled.
 
 To run the payment integration suite, start a test stack with evaluator access enabled, set `PAYMENT_TEST_URL` and the same `PAYMENT_WEBHOOK_SECRET` in your test process, and run `npm test -- tests/payments.integration.test.ts`.
+
+## Rider locations
+
+Send `POST /api/riders/:id/location` every five seconds using the rider's bearer token and a JSON body such as `{"lat":12.97,"lng":77.59}`. A rider can update only their own position. Valid latitude is between −85.05112878 and 85.05112878, and valid longitude is between −180 and 180. The response includes the accepted coordinates, `last_seen_at`, and a server-assigned `sequence`.
+
+Redis stores the latest fix and presence timestamp along with the GEO index. A rider is excluded from searches at 60 seconds without a ping, and the worker removes stale entries in bounded batches. A new ping restores presence.
+
+The dispatch-facing `findNearbyRiders` function defaults to a 5 km radius. It expands the candidate set as needed, skips offline, disabled, and full riders, and returns eligible candidates in distance order. Phase 6 handles slot reservation and checks eligibility again when issuing an offer.
+
+To run the location integration suite, start an isolated Compose stack with evaluator access enabled, set `LOCATION_TEST_URL` to its API URL, and run `npm test -- tests/locations.integration.test.ts`. Set `LOCATION_TEST_COMPOSE_PROJECT` if the stack uses a custom Compose project name.
 
 ## Develop with Node.js
 

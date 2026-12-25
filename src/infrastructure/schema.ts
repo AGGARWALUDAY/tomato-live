@@ -203,6 +203,9 @@ export const assignments = pgTable(
       .on(table.orderId)
       .where(sql`${table.status} = 'ACTIVE'`),
     index("assignments_order_rider_idx").on(table.orderId, table.riderId),
+    index("assignments_active_rider_idx")
+      .on(table.riderId)
+      .where(sql`${table.status} = 'ACTIVE'`),
   ],
 );
 
