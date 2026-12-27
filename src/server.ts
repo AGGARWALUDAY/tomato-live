@@ -13,6 +13,8 @@ import { paymentRoutes } from "./modules/payments/routes.js";
 import { restaurantRoutes } from "./modules/restaurants/routes.js";
 import { createRiderLocations } from "./modules/riders/location-store.js";
 import { riderRoutes } from "./modules/riders/routes.js";
+import { supportRoutes } from "./modules/support/routes.js";
+import { createSupportToolSelector } from "./modules/support/tool-selection.js";
 import { createTrackingFeed } from "./modules/tracking/feed.js";
 import { trackingRoutes } from "./modules/tracking/routes.js";
 
@@ -32,6 +34,14 @@ api.use(
 api.use("/payments", paymentRoutes(services.db, config.PAYMENT_WEBHOOK_SECRET));
 api.use("/restaurants", restaurantRoutes(services.db, jwt));
 api.use("/riders", riderRoutes(services.db, locations, jwt));
+api.use(
+  supportRoutes(
+    services.db,
+    locations,
+    jwt,
+    createSupportToolSelector(config, logger),
+  ),
+);
 api.get(
   "/ops/dispatch-alerts",
   jwt.authenticate,

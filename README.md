@@ -151,6 +151,25 @@ Use streaming `fetch` in browsers to send the bearer header. On reconnect, read 
 
 To run the tracking integration suite, enable evaluator access and the mock payment webhook on the local Compose stack, set `TRACKING_TEST_URL` to the API URL and `PAYMENT_WEBHOOK_SECRET` to the stack's signing secret, then run `npm test -- tests/tracking.integration.test.ts`. If you use a custom Compose project name, set `TRACKING_TEST_COMPOSE_PROJECT` as well.
 
+## Order support and delay classification
+
+The owning customer can ask about order status, arrival time, or delays with `POST /api/support/ask`. Send their bearer token and a JSON body such as the following. The API also accepts `message` in place of `question`.
+
+```json
+{
+  "order_id": "11111111-1111-4111-8111-111111111111",
+  "question": "Why is my order late?"
+}
+```
+
+The response includes an answer, the stored order state, the tracking ETA when available, and a machine-readable `delay` classification. Admins can use `GET /api/ops/delay-reasons?order_id=...` for the same classification plus evidence such as expired offers and the last assignment release.
+
+The classifier measures elapsed time from the stored stage transitions. Its thresholds are 5 minutes for payment or restaurant acceptance, 20 minutes for preparation, 2 minutes for dispatch or reassignment, 10 minutes for pickup, and 30 minutes after pickup. These are support thresholds. A classification can report an overdue stage, expired offers, a prior release, or a stale rider location. If timing is missing, `is_delayed` is `null`.
+
+Local intent routing works without a key. Set both `OPENAI_API_KEY` and `SUPPORT_OPENAI_MODEL` to enable [OpenAI function calling](https://developers.openai.com/api/docs/guides/function-calling) for intent selection. In that mode, the provider receives the question text. The API controls order lookup, authorization, delay classification, and the wording of the answer. Provider errors fall back to local routing.
+
+To run the support integration suite, enable evaluator access, seed the admin, and set `SUPPORT_TEST_URL`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, and `PAYMENT_WEBHOOK_SECRET` to match the test stack. Set `SUPPORT_TEST_COMPOSE_PROJECT` for a custom Compose project. Run `npm test -- tests/support.integration.test.ts`.
+
 ## Develop with Node.js
 
 Use Node.js 24 and point `.env` at accessible PostgreSQL and Redis instances. Copy `.env.example` to `.env` as a starting point.

@@ -14,7 +14,7 @@ const routeOrder = alias(orders, "route_order");
 const routeRestaurant = alias(restaurants, "route_restaurant");
 
 export async function loadTrackingRoute(
-  db: NodePgDatabase,
+  db: Pick<NodePgDatabase, "select">,
   orderId: string,
   customerId: string,
 ) {

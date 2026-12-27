@@ -32,6 +32,7 @@ jobs:
           LOCATION_TEST_URL: http://127.0.0.1:3000
           DISPATCH_TEST_URL: http://127.0.0.1:3000
           TRACKING_TEST_URL: http://127.0.0.1:3000
+          SUPPORT_TEST_URL: http://127.0.0.1:3000
           PAYMENT_WEBHOOK_SECRET: whsec_aiopen_r2_test
         run: |
           docker compose up --build --detach --wait --scale worker=2

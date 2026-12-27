@@ -7,6 +7,11 @@ import {
 } from "../modules/orders/contracts.js";
 import { paymentEventBody } from "../modules/payments/contracts.js";
 import { coordinates } from "../modules/riders/contracts.js";
+import {
+  delayReasons,
+  locationStatuses,
+  supportRequest,
+} from "../modules/support/contracts.js";
 import { z } from "zod";
 import { dispatchStatuses } from "./schema.js";
 
@@ -45,6 +50,27 @@ const jsonRequest = (schema: object) => ({
   required: true,
   content: { "application/json": { schema } },
 });
+const supportResponse = (description: string, schema: string) => ({
+  description,
+  content: {
+    "application/json": { schema: { $ref: `#/components/schemas/${schema}` } },
+  },
+});
+const supportOrderProperties = {
+  id: uuid,
+  version: { type: "integer", minimum: 1 },
+  status: z.toJSONSchema(transitionBody.shape.status),
+  payment_status: {
+    enum: ["PENDING", "SUCCEEDED", "REFUND_PENDING", "REFUNDED"],
+  },
+  dispatch_status: { enum: dispatchStatuses },
+  location_status: { enum: locationStatuses },
+  eta_seconds: { type: ["integer", "null"], minimum: 0 },
+};
+const classifiedOrder = {
+  order: { $ref: "#/components/schemas/SupportOrder" },
+  delay: { $ref: "#/components/schemas/DelayClassification" },
+};
 const credentialsRequest = (minimumPasswordLength: number) =>
   jsonRequest({
     type: "object",
@@ -138,6 +164,50 @@ export const openApi = {
       "Infrastructure, authentication, orders, and evaluation endpoints.",
   },
   paths: {
+    "/api/support/ask": {
+      post: {
+        summary: "Ask about a customer's own order or a delivery delay",
+        description:
+          "Answers use the stored order, dispatch history, and live tracking ETA. Include the order ID and a question about status, arrival time, or a delay.",
+        security: bearerAuth,
+        requestBody: jsonRequest(z.toJSONSchema(supportRequest)),
+        responses: {
+          200: supportResponse(
+            "Grounded support answer and current order facts",
+            "SupportAnswer",
+          ),
+          400: errorResponse("Invalid order ID or question"),
+          401: errorResponse("Authentication required"),
+          403: errorResponse("The owning customer token is required"),
+          404: errorResponse("Order unavailable"),
+          413: errorResponse("Request body exceeds 4 KB"),
+          422: errorResponse(
+            "Question is outside order tracking and delay support",
+          ),
+        },
+      },
+    },
+    "/api/ops/delay-reasons": {
+      get: {
+        summary: "Classify the current delay for an order",
+        description:
+          "For admins. Returns the same delay classification as customer support, along with the observed offer expiry count and last release timestamp.",
+        security: bearerAuth,
+        parameters: [
+          { name: "order_id", in: "query", required: true, schema: uuid },
+        ],
+        responses: {
+          200: supportResponse(
+            "Delay classification and dispatch evidence",
+            "OpsDelay",
+          ),
+          400: errorResponse("A valid order_id query parameter is required"),
+          401: errorResponse("Authentication required"),
+          403: errorResponse("Admin token required"),
+          404: errorResponse("Order unavailable"),
+        },
+      },
+    },
     "/api/orders/{id}/track": {
       get: {
         summary: "Stream live tracking for the owning customer",
@@ -567,6 +637,59 @@ export const openApi = {
       bearerAuth: { type: "http", scheme: "bearer", bearerFormat: "JWT" },
     },
     schemas: {
+      SupportOrder: {
+        type: "object",
+        required: Object.keys(supportOrderProperties),
+        properties: supportOrderProperties,
+      },
+      DelayClassification: {
+        type: "object",
+        required: [
+          "is_delayed",
+          "reason",
+          "elapsed_seconds",
+          "threshold_seconds",
+        ],
+        properties: {
+          is_delayed: {
+            type: ["boolean", "null"],
+            description: "Null when stage timing is unavailable.",
+          },
+          reason: { enum: delayReasons },
+          elapsed_seconds: { type: ["integer", "null"], minimum: 0 },
+          threshold_seconds: { type: ["integer", "null"], minimum: 1 },
+        },
+      },
+      SupportAnswer: {
+        type: "object",
+        required: ["order_id", "intent", "answer", "order", "delay"],
+        properties: {
+          order_id: uuid,
+          intent: { enum: ["ORDER_STATUS", "DELAY_REASON"] },
+          answer: { type: "string" },
+          ...classifiedOrder,
+        },
+      },
+      OpsDelay: {
+        type: "object",
+        required: ["order", "delay", "explanation", "evidence"],
+        properties: {
+          ...classifiedOrder,
+          explanation: { type: "string" },
+          evidence: {
+            type: "object",
+            required: ["observed_at", "expired_offers", "last_release_at"],
+            properties: {
+              observed_at: { type: "string", format: "date-time" },
+              expired_offers: { type: "integer", minimum: 0 },
+              last_release_at: {
+                type: ["string", "null"],
+                format: "date-time",
+              },
+            },
+          },
+        },
+      },
       TrackingState: {
         type: "object",
         required: [

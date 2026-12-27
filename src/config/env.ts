@@ -17,6 +17,14 @@ const envSchema = z
       (value) => (value === "" ? undefined : value),
       z.string().min(1).optional(),
     ),
+    OPENAI_API_KEY: z.preprocess(
+      (value) => (value === "" ? undefined : value),
+      z.string().min(1).optional(),
+    ),
+    SUPPORT_OPENAI_MODEL: z.preprocess(
+      (value) => (value === "" ? undefined : value),
+      z.string().min(1).optional(),
+    ),
     JWT_SECRET: z.string().min(32),
     ENABLE_EVAL: z
       .enum(["true", "false"])
