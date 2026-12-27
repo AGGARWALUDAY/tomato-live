@@ -2,6 +2,14 @@
 
 Backend for the India AI Open Hackathon. It uses Node.js 24, Express, strict TypeScript, PostgreSQL with Drizzle, and Redis. The API and worker run as separate processes from the same image.
 
+## Live Azure deployment
+
+The evaluation API and dispatch worker run on an Azure Ubuntu VM in Central India.
+
+- **API base URL** `https://4.224.19.227`
+- [Swagger API docs](https://4.224.19.227/docs/)
+- [Readiness and worker heartbeat](https://4.224.19.227/ready) checks PostgreSQL, Redis, and a worker heartbeat within the last 20 seconds.
+
 ## Run locally
 
 With Docker and the Compose plugin running, start the stack from the repository root.
