@@ -1,4 +1,5 @@
 import type { createClient } from "redis";
+import { trackingChannel } from "../tracking/events.js";
 import type { Coordinates } from "./contracts.js";
 
 type Redis = ReturnType<typeof createClient>;
@@ -25,6 +26,7 @@ for i = 1, #ARGV, 3 do
   redis.call('HSET', KEYS[3], rider, cjson.encode({
     lat = tonumber(lat), lng = tonumber(lng), last_seen_ms = now, sequence = sequence
   }))
+  redis.call('PUBLISH', KEYS[5], cjson.encode({kind = 'location', rider_id = rider}))
 end
 return {now, sequence}
 `;
@@ -69,6 +71,20 @@ end
 return online
 `;
 
+const latest =
+  redisClockMs +
+  `
+local score = redis.call('ZSCORE', KEYS[1], ARGV[1])
+if not score then return nil end
+local ttl = tonumber(score) + tonumber(ARGV[2]) - now
+if ttl <= 0 then return nil end
+local fix = redis.call('HGET', KEYS[2], ARGV[1])
+if not fix then return nil end
+return {fix, ttl}
+`;
+
+type StoredFix = Coordinates & { last_seen_ms: number; sequence: number };
+
 export function createRiderLocations(redis: Redis) {
   function script<Reply>(source: string, keys: string[], args: string[]) {
     return redis.sendCommand<Reply>(
@@ -86,7 +102,7 @@ export function createRiderLocations(redis: Redis) {
       ]);
       return script<[lastSeenMs: number, sequence: number]>(
         record,
-        [geoKey, presenceKey, latestKey, sequenceKey],
+        [geoKey, presenceKey, latestKey, sequenceKey, trackingChannel],
         args,
       );
     },
@@ -128,6 +144,21 @@ export function createRiderLocations(redis: Redis) {
           [String(offlineAfterMs), ...ids],
         ),
       );
+    },
+
+    async latest(riderId: string) {
+      const reply = await script<[string, number] | null>(
+        latest,
+        [presenceKey, latestKey],
+        [riderId, String(offlineAfterMs)],
+      );
+      if (!reply) return null;
+      const [encoded, ttlMs] = reply;
+      const { last_seen_ms, ...fix } = JSON.parse(encoded) as StoredFix;
+      return {
+        fix: { ...fix, last_seen_at: new Date(last_seen_ms).toISOString() },
+        ttlMs,
+      };
     },
   };
 }

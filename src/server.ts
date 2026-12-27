@@ -13,15 +13,22 @@ import { paymentRoutes } from "./modules/payments/routes.js";
 import { restaurantRoutes } from "./modules/restaurants/routes.js";
 import { createRiderLocations } from "./modules/riders/location-store.js";
 import { riderRoutes } from "./modules/riders/routes.js";
+import { createTrackingFeed } from "./modules/tracking/feed.js";
+import { trackingRoutes } from "./modules/tracking/routes.js";
 
 const config = loadConfig();
 const logger = pino({ level: config.LOG_LEVEL, name: "tomato-api" });
 const services = createServices(config, logger);
 const jwt = createJwt(config.JWT_SECRET);
 const locations = createRiderLocations(services.redis);
+const tracking = createTrackingFeed(services.redis, logger);
 const api = express.Router();
 api.use("/auth", authRoutes(services.db, jwt));
 api.use("/orders", orderRoutes(services.db, jwt, config.ENABLE_EVAL));
+api.use(
+  "/orders",
+  trackingRoutes(services.db, locations, tracking, jwt, logger),
+);
 api.use("/payments", paymentRoutes(services.db, config.PAYMENT_WEBHOOK_SECRET));
 api.use("/restaurants", restaurantRoutes(services.db, jwt));
 api.use("/riders", riderRoutes(services.db, locations, jwt));
@@ -41,15 +48,21 @@ if (config.ENABLE_EVAL)
 void services.redis.connect().catch((err: unknown) => {
   logger.error({ err }, "Redis connection closed");
 });
+void tracking.start().catch((err: unknown) => {
+  logger.error({ err }, "Tracking subscription closed");
+});
 
 const app = createApp(
   logger,
   {
     postgres: () => services.db.execute(sql`select 1`),
-    redis: () =>
-      services.redis.sendCommand(["PING"], {
+    async redis() {
+      if (!tracking.isReady())
+        throw new Error("Tracking subscriber unavailable");
+      await services.redis.sendCommand(["PING"], {
         timeout: 1_500,
-      }),
+      });
+    },
     async worker() {
       const result = await services.db.execute(sql`
       select 1 from service_heartbeats
@@ -68,6 +81,7 @@ const server = app.listen(config.PORT, config.HOST, () => {
 server.once("error", (err) => {
   logger.fatal({ err }, "API failed to listen");
   process.exitCode = 1;
+  tracking.close();
   void services
     .close()
     .catch((closeError: unknown) =>
@@ -76,6 +90,7 @@ server.once("error", (err) => {
 });
 
 function shutdown() {
+  tracking.close();
   const deadline = setTimeout(() => server.closeAllConnections(), 5_000);
   deadline.unref();
   server.close(() => {

@@ -78,7 +78,7 @@ export async function reconcileOfflineAssignments(
           .update(assignments)
           .set({ status: "RELEASED", endedAt: sql`clock_timestamp()` })
           .where(current);
-        await setDispatchStatus(tx, order, "SEARCHING");
+        await setDispatchStatus(tx, order, "SEARCHING", assignment.riderId);
         await queueDispatch(tx, order.id);
       });
     }

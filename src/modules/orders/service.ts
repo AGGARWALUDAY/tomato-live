@@ -53,6 +53,7 @@ async function recordChange(
   order: Order,
   actor: Actor,
   previousStatus: OrderStatus | null,
+  riderId?: string,
 ) {
   await tx.insert(orderHistory).values({
     orderId: order.id,
@@ -72,6 +73,7 @@ async function recordChange(
       status: order.status,
       dispatch_status: order.dispatchStatus,
       previous_status: previousStatus,
+      ...(riderId ? { rider_id: riderId } : {}),
     },
   });
 }
@@ -326,16 +328,19 @@ export function changeOrderStatus(
           ),
         );
     }
+    let riderId = status === "PICKED_UP" ? actor.id : undefined;
     if (status === "CANCELLED" || status === "DELIVERED") {
-      await tx
+      const [endedAssignment] = await tx
         .update(assignments)
         .set({ status, endedAt: sql`clock_timestamp()` })
         .where(
           and(eq(assignments.orderId, id), eq(assignments.status, "ACTIVE")),
-        );
+        )
+        .returning({ riderId: assignments.riderId });
+      riderId = endedAssignment?.riderId;
     }
 
-    await recordChange(tx, order, actor, current.status);
+    await recordChange(tx, order, actor, current.status, riderId);
     const items = await tx
       .select(itemSelection)
       .from(orderItems)

@@ -7,6 +7,7 @@ import { createServices } from "./infrastructure/services.js";
 import { reconcileOfflineAssignments } from "./modules/dispatch/offline.js";
 import { dispatchNext } from "./modules/dispatch/service.js";
 import { createRiderLocations } from "./modules/riders/location-store.js";
+import { publishOrderChanges } from "./modules/tracking/events.js";
 
 const config = loadConfig();
 const logger = pino({ level: config.LOG_LEVEL, name: "tomato-worker" });
@@ -47,6 +48,9 @@ logger.info("Worker started");
 try {
   await Promise.all([
     runLoop("dispatch", 350, () => dispatchNext(services.db, locations)),
+    runLoop("tracking-outbox", 250, () =>
+      publishOrderChanges(services.db, services.redis),
+    ),
     runLoop("offline-reconciliation", 5_000, async () => {
       await locations.removeStale();
       await reconcileOfflineAssignments(services.db, locations);

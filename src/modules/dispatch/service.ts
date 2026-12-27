@@ -308,7 +308,11 @@ export function acceptOffer(
       );
     const [assignment] = await tx
       .insert(assignments)
-      .values({ orderId: current.id, riderId })
+      .values({
+        orderId: current.id,
+        riderId,
+        assignedAt: sql`clock_timestamp()`,
+      })
       .returning({ id: assignments.id });
     await tx
       .update(dispatchJobs)

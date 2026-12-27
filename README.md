@@ -130,6 +130,27 @@ Acceptance locks the order, then the rider. It checks the deadline against Postg
 
 To run the dispatch race suite, use an isolated Compose project with `ENABLE_EVAL=true`, seeded admin credentials, and `PAYMENT_WEBHOOK_SECRET=whsec_aiopen_r2_test`. Start it with `docker compose -p tomato-dispatch-test up --build --detach --wait --scale worker=2`. In the test shell, set `DISPATCH_TEST_URL` to its local API URL, `DISPATCH_TEST_COMPOSE_PROJECT=tomato-dispatch-test`, and the matching `ADMIN_EMAIL` and `ADMIN_PASSWORD`. Run `npm test -- tests/dispatch.integration.test.ts`.
 
+## Live order tracking
+
+The owning customer can open `GET /api/orders/:id/track` with their bearer token. For example, use this command with the local Compose API.
+
+```sh
+curl -N -H "Authorization: Bearer $CUSTOMER_TOKEN" "http://127.0.0.1:3000/api/orders/$ORDER_ID/track"
+```
+
+The first SSE event is `snapshot`. Updates are named `status` when the order version changes, `location` for a rider fix change, and `eta` when a change to the rider's other stops changes this order's estimate. Each event carries the same JSON shape.
+
+```text
+event: location
+data: {"order_id":"11111111-1111-4111-8111-111111111111","version":5,"status":"PICKED_UP","payment_status":"SUCCEEDED","dispatch_status":"ASSIGNED","rider_id":"22222222-2222-4222-8222-222222222222","rider_location":{"lat":19.076,"lng":72.8777,"last_seen_at":"2026-01-01T12:00:00.000Z","sequence":42},"eta_seconds":480,"remaining_stops":2}
+```
+
+The ETA follows the planned stop sequence. Pending pickups come first, then deliveries, each in assignment order. Completed pickups and deliveries are removed as the rider progresses. The estimate sums each leg through the customer's delivery using straight-line distance with a 1.25 road-distance factor, a speed of 20 km/h, and dwell time at earlier stops. Other customers' stops affect the estimate and stop count. Location and ETA are `null` when a rider fix is unavailable or 60 seconds old. A delivered order reports an ETA and stop count of zero.
+
+Use streaming `fetch` in browsers to send the bearer header. On reconnect, read the fresh snapshot. A stream sends a keep-alive comment every 15 seconds and closes after delivery or cancellation. Redis carries change notifications, and the API reads current state with short PostgreSQL queries. The worker publishes committed order changes from the outbox. Set your HTTPS reverse proxy to pass the stream through without buffering.
+
+To run the tracking integration suite, enable evaluator access and the mock payment webhook on the local Compose stack, set `TRACKING_TEST_URL` to the API URL and `PAYMENT_WEBHOOK_SECRET` to the stack's signing secret, then run `npm test -- tests/tracking.integration.test.ts`. If you use a custom Compose project name, set `TRACKING_TEST_COMPOSE_PROJECT` as well.
+
 ## Develop with Node.js
 
 Use Node.js 24 and point `.env` at accessible PostgreSQL and Redis instances. Copy `.env.example` to `.env` as a starting point.
@@ -156,6 +177,6 @@ The [Render Blueprint](render.yaml) defines an always-on HTTPS API and backgroun
 
 Run the same image with `node dist/server.js` for the web process and `node dist/worker.js` for the background process. Run `node dist/migrate.js` once per release before starting the new processes. Supply `DATABASE_URL` and `REDIS_URL` through deployment secrets and keep both processes on always-on compute.
 
-On a VPS with Compose, set `POSTGRES_PASSWORD` and the matching `COMPOSE_DATABASE_URL` before first boot. Keep PostgreSQL and Redis on the private container network. Place an HTTPS reverse proxy in front of the loopback API port. Use `/health` for API liveness and monitor `/ready` for dependency or worker failures. Disable response buffering on the tracking route when SSE is introduced.
+On a VPS with Compose, set `POSTGRES_PASSWORD` and the matching `COMPOSE_DATABASE_URL` before first boot. Keep PostgreSQL and Redis on the private container network. Place an HTTPS reverse proxy in front of the loopback API port. Use `/health` for API liveness and monitor `/ready` for dependency or worker failures. Disable response buffering on the tracking route.
 
 GitHub Actions checks formatting, types, tests, and the build, then starts the container stack and verifies readiness and authentication. The evaluation submission requires a public repository created after the brief unlock and an always-on HTTPS deployment.

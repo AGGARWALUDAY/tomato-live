@@ -138,6 +138,37 @@ export const openApi = {
       "Infrastructure, authentication, orders, and evaluation endpoints.",
   },
   paths: {
+    "/api/orders/{id}/track": {
+      get: {
+        summary: "Stream live tracking for the owning customer",
+        description:
+          "Send the customer bearer token. The first SSE event is snapshot. Later events are status, location, or eta. All share the TrackingState payload. After a terminal status the server closes the stream. Reconnect for current state.",
+        security: bearerAuth,
+        parameters: [orderIdParameter],
+        responses: {
+          200: {
+            description:
+              "Server-sent events with current order state and estimated arrival",
+            headers: {
+              "X-Accel-Buffering": { schema: { const: "no" } },
+            },
+            content: {
+              "text/event-stream": {
+                schema: { type: "string" },
+                "x-sse-data-schema": {
+                  $ref: "#/components/schemas/TrackingState",
+                },
+              },
+            },
+          },
+          400: errorResponse("Invalid order ID"),
+          401: errorResponse("Authentication required"),
+          403: errorResponse("The owning customer token is required"),
+          404: errorResponse("Order unavailable"),
+          503: errorResponse("Live tracking temporarily unavailable"),
+        },
+      },
+    },
     "/api/riders/{id}/location": {
       post: {
         summary: "Update the authenticated rider's position",
@@ -536,6 +567,56 @@ export const openApi = {
       bearerAuth: { type: "http", scheme: "bearer", bearerFormat: "JWT" },
     },
     schemas: {
+      TrackingState: {
+        type: "object",
+        required: [
+          "order_id",
+          "version",
+          "status",
+          "payment_status",
+          "dispatch_status",
+          "rider_id",
+          "rider_location",
+          "eta_seconds",
+          "remaining_stops",
+        ],
+        properties: {
+          order_id: uuid,
+          version: { type: "integer", minimum: 1 },
+          status: z.toJSONSchema(transitionBody.shape.status),
+          payment_status: {
+            enum: ["PENDING", "SUCCEEDED", "REFUND_PENDING", "REFUNDED"],
+          },
+          dispatch_status: { enum: dispatchStatuses },
+          rider_id: { anyOf: [uuid, { type: "null" }] },
+          rider_location: {
+            anyOf: [
+              { type: "null" },
+              {
+                type: "object",
+                required: ["lat", "lng", "last_seen_at", "sequence"],
+                properties: {
+                  ...z.toJSONSchema(coordinates).properties,
+                  last_seen_at: { type: "string", format: "date-time" },
+                  sequence: { type: "integer", minimum: 1 },
+                },
+              },
+            ],
+          },
+          eta_seconds: {
+            type: ["integer", "null"],
+            minimum: 0,
+            description:
+              "Estimated seconds until this delivery along the remaining stops. Null without a fresh rider location. Zero after delivery.",
+          },
+          remaining_stops: {
+            type: ["integer", "null"],
+            minimum: 0,
+            description:
+              "Stops through this delivery, including it. Null when an ETA is unavailable.",
+          },
+        },
+      },
       Order: {
         type: "object",
         required: [
