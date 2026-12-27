@@ -262,7 +262,9 @@ describe.skipIf(!base)("Phase 3 orders on PostgreSQL", () => {
       await sql(`SELECT count(*) FROM order_history WHERE order_id = '${id}'`),
     ).toBe("5");
     expect(
-      await sql(`SELECT count(*) FROM outbox_events WHERE order_id = '${id}'`),
+      await sql(
+        `SELECT count(*) FROM outbox_events WHERE order_id = '${id}' AND event_type IN ('ORDER_CREATED', 'ORDER_STATUS_CHANGED')`,
+      ),
     ).toBe("5");
   }, 20_000);
 

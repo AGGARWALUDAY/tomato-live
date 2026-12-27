@@ -121,6 +121,21 @@ export const dispatchJobStatus = pgEnum("dispatch_job_status", [
   "FAILED",
   "CANCELLED",
 ]);
+export const dispatchStatuses = [
+  "NOT_REQUESTED",
+  "SEARCHING",
+  "OFFERED",
+  "ASSIGNED",
+  "COMPLETED",
+  "CANCELLED",
+] as const;
+export const dispatchStatus = pgEnum("dispatch_status", dispatchStatuses);
+export const offerStatus = pgEnum("offer_status", [
+  "PENDING",
+  "ACCEPTED",
+  "EXPIRED",
+  "CANCELLED",
+]);
 
 export const orders = pgTable(
   "orders",
@@ -134,6 +149,9 @@ export const orders = pgTable(
       .references(() => restaurants.id),
     status: orderStatus().notNull().default("PLACED"),
     paymentStatus: paymentStatus("payment_status").notNull().default("PENDING"),
+    dispatchStatus: dispatchStatus("dispatch_status")
+      .notNull()
+      .default("NOT_REQUESTED"),
     total: integer().notNull(),
     deliveryLat: doublePrecision("delivery_lat").notNull(),
     deliveryLng: doublePrecision("delivery_lng").notNull(),
@@ -241,12 +259,51 @@ export const dispatchJobs = pgTable(
     runAt: timestamp("run_at", { withTimezone: true }).notNull().defaultNow(),
     leaseUntil: timestamp("lease_until", { withTimezone: true }),
     attempts: integer().notNull().default(0),
+    round: integer().notNull().default(1),
   },
   (table) => [
     index("dispatch_jobs_due_idx").on(table.status, table.runAt),
     index("dispatch_jobs_order_idx").on(table.orderId),
   ],
 );
+
+export const riderOffers = pgTable(
+  "rider_offers",
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    orderId: uuid("order_id")
+      .notNull()
+      .references(() => orders.id),
+    riderId: uuid("rider_id")
+      .notNull()
+      .references(() => riders.id),
+    status: offerStatus().notNull().default("PENDING"),
+    round: integer().notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  },
+  (table) => [
+    uniqueIndex("rider_offers_one_pending_per_order")
+      .on(table.orderId)
+      .where(sql`${table.status} = 'PENDING'`),
+    index("rider_offers_pending_rider_idx")
+      .on(table.riderId, table.expiresAt)
+      .where(sql`${table.status} = 'PENDING'`),
+    uniqueIndex("rider_offers_round_rider_idx").on(
+      table.orderId,
+      table.round,
+      table.riderId,
+    ),
+  ],
+);
+
+export const dispatchAlerts = pgTable("dispatch_alerts", {
+  assignmentId: uuid("assignment_id")
+    .primaryKey()
+    .references(() => assignments.id),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+});
 
 export const outboxEvents = pgTable(
   "outbox_events",

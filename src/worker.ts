@@ -4,6 +4,8 @@ import pino from "pino";
 import { loadConfig } from "./config/env.js";
 import { serviceHeartbeats } from "./infrastructure/schema.js";
 import { createServices } from "./infrastructure/services.js";
+import { reconcileOfflineAssignments } from "./modules/dispatch/offline.js";
+import { dispatchNext } from "./modules/dispatch/service.js";
 import { createRiderLocations } from "./modules/riders/location-store.js";
 
 const config = loadConfig();
@@ -20,20 +22,36 @@ void services.redis.connect().catch((err: unknown) => {
     logger.error({ err }, "Redis connection closed");
 });
 
+async function runLoop(
+  name: string,
+  interval: number,
+  work: () => Promise<boolean | void>,
+) {
+  while (!shutdown.signal.aborted) {
+    if (services.redis.isReady) {
+      try {
+        if (await work()) continue;
+      } catch (err) {
+        logger.warn({ err, task: name }, "Worker task failed");
+      }
+    }
+    try {
+      await sleep(interval, undefined, { signal: shutdown.signal });
+    } catch (err) {
+      if (!shutdown.signal.aborted) throw err;
+    }
+  }
+}
+
 logger.info("Worker started");
 try {
-  while (!shutdown.signal.aborted) {
-    try {
-      // Commands are rejected while the initial Redis connection is opening.
-      if (!services.redis.isReady) {
-        await sleep(500, undefined, { signal: shutdown.signal }).catch(
-          (err: unknown) => {
-            if (!shutdown.signal.aborted) throw err;
-          },
-        );
-        continue;
-      }
+  await Promise.all([
+    runLoop("dispatch", 350, () => dispatchNext(services.db, locations)),
+    runLoop("offline-reconciliation", 5_000, async () => {
       await locations.removeStale();
+      await reconcileOfflineAssignments(services.db, locations);
+    }),
+    runLoop("heartbeat", 5_000, async () => {
       const databaseClock = sql`clock_timestamp()`;
       await services.db
         .insert(serviceHeartbeats)
@@ -42,15 +60,8 @@ try {
           target: serviceHeartbeats.service,
           set: { lastSeenAt: databaseClock },
         });
-    } catch (err) {
-      logger.warn({ err }, "Worker heartbeat failed");
-    }
-    try {
-      await sleep(5_000, undefined, { signal: shutdown.signal });
-    } catch (err) {
-      if (!shutdown.signal.aborted) throw err;
-    }
-  }
+    }),
+  ]);
 } finally {
   await services.close();
   logger.info("Worker stopped");

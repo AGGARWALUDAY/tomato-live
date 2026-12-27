@@ -8,6 +8,7 @@ import {
 import { paymentEventBody } from "../modules/payments/contracts.js";
 import { coordinates } from "../modules/riders/contracts.js";
 import { z } from "zod";
+import { dispatchStatuses } from "./schema.js";
 
 const bearerAuth = [{ bearerAuth: [] }];
 const orderIdParameter = {
@@ -15,6 +16,13 @@ const orderIdParameter = {
   in: "path",
   required: true,
   schema: { type: "string", format: "uuid" },
+};
+const uuid = { type: "string", format: "uuid" };
+const offerProperties = { offer_id: uuid, order_id: uuid };
+const offerSchema = {
+  type: "object",
+  required: Object.keys(offerProperties),
+  properties: offerProperties,
 };
 const orderResponse = {
   description: "Order details. total and unit_price are in paise.",
@@ -28,6 +36,11 @@ const errorResponse = (description: string) => ({
     "application/json": { schema: { $ref: "#/components/schemas/Error" } },
   },
 });
+const offerErrors = {
+  400: errorResponse("Invalid path ID"),
+  401: errorResponse("Authentication required"),
+  403: errorResponse("Rider token and matching rider ID required"),
+};
 const jsonRequest = (schema: object) => ({
   required: true,
   content: { "application/json": { schema } },
@@ -152,6 +165,101 @@ export const openApi = {
           401: errorResponse("Authentication required"),
           403: errorResponse("Rider token and matching rider ID required"),
           503: errorResponse("Rider location storage unavailable"),
+        },
+      },
+    },
+    "/api/riders/{id}/offers": {
+      get: {
+        summary: "List the rider's unexpired offers",
+        security: bearerAuth,
+        parameters: [orderIdParameter],
+        responses: {
+          200: {
+            description: "Offers that can still be accepted",
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  required: ["offers"],
+                  properties: { offers: { type: "array", items: offerSchema } },
+                },
+              },
+            },
+          },
+          ...offerErrors,
+        },
+      },
+    },
+    "/api/riders/{id}/offers/{offerId}/accept": {
+      post: {
+        summary: "Accept a rider offer within 30 seconds",
+        security: bearerAuth,
+        parameters: [
+          orderIdParameter,
+          { ...orderIdParameter, name: "offerId" },
+        ],
+        responses: {
+          200: {
+            description: "The order was assigned to the rider",
+            content: {
+              "application/json": {
+                schema: {
+                  ...offerSchema,
+                  required: [...offerSchema.required, "assignment_id"],
+                  properties: { ...offerProperties, assignment_id: uuid },
+                },
+              },
+            },
+          },
+          ...offerErrors,
+          404: errorResponse("Offer unavailable to this rider"),
+          409: errorResponse(
+            "Expired or resolved offer, offline rider, or unavailable capacity",
+          ),
+          503: errorResponse("Rider location storage unavailable"),
+        },
+      },
+    },
+    "/api/ops/dispatch-alerts": {
+      get: {
+        summary: "List the 100 most recent offline-after-pickup alerts",
+        security: bearerAuth,
+        responses: {
+          200: {
+            description: "Dispatch alerts",
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  required: ["alerts"],
+                  properties: {
+                    alerts: {
+                      type: "array",
+                      items: {
+                        type: "object",
+                        required: [
+                          "assignment_id",
+                          "order_id",
+                          "rider_id",
+                          "created_at",
+                          "reason",
+                        ],
+                        properties: {
+                          assignment_id: uuid,
+                          order_id: uuid,
+                          rider_id: uuid,
+                          created_at: { type: "string", format: "date-time" },
+                          reason: { const: "RIDER_OFFLINE_AFTER_PICKUP" },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+          401: errorResponse("Authentication required"),
+          403: errorResponse("Admin token required"),
         },
       },
     },
@@ -436,6 +544,7 @@ export const openApi = {
           "restaurant_id",
           "status",
           "payment_status",
+          "dispatch_status",
           "total",
           "currency",
           "items",
@@ -452,6 +561,7 @@ export const openApi = {
           payment_status: {
             enum: ["PENDING", "SUCCEEDED", "REFUND_PENDING", "REFUNDED"],
           },
+          dispatch_status: { enum: dispatchStatuses },
           total: { type: "integer", minimum: 1 },
           currency: { const: "INR" },
           delivery_location: z.toJSONSchema(

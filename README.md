@@ -86,7 +86,7 @@ When `ENABLE_EVAL=true`, a customer from the evaluator hook can omit `items` for
 
 A paid cancellation records `REFUND_PENDING`. Cancelling a ready order closes its active assignment and cancels pending or running dispatch jobs. Moving to `READY` commits the status, history, outbox event, and first dispatch job together.
 
-Dispatch job consumption arrives in Phase 7. The order integration suite sets payment and assignment fixtures directly in an isolated database. With a test stack running, set `ORDER_TEST_URL`, `ADMIN_EMAIL`, and `ADMIN_PASSWORD` to run `npm test -- tests/orders.integration.test.ts`. If the test stack uses a custom Compose project name, set `ORDER_TEST_COMPOSE_PROJECT` as well.
+The order integration suite sets payment and assignment fixtures directly in an isolated database. With a test stack running, set `ORDER_TEST_URL`, `ADMIN_EMAIL`, and `ADMIN_PASSWORD` to run `npm test -- tests/orders.integration.test.ts`. If the test stack uses a custom Compose project name, set `ORDER_TEST_COMPOSE_PROJECT` as well.
 
 ## Payments
 
@@ -115,9 +115,20 @@ Send `POST /api/riders/:id/location` every five seconds using the rider's bearer
 
 Redis stores the latest fix and presence timestamp along with the GEO index. A rider is excluded from searches at 60 seconds without a ping, and the worker removes stale entries in bounded batches. A new ping restores presence.
 
-The dispatch-facing `findNearbyRiders` function defaults to a 5 km radius. It expands the candidate set as needed, skips offline, disabled, and full riders, and returns eligible candidates in distance order. Phase 7 handles slot reservation and checks eligibility again when issuing an offer.
-
 To run the location integration suite, start an isolated Compose stack with evaluator access enabled, set `LOCATION_TEST_URL` to its API URL, and run `npm test -- tests/locations.integration.test.ts`. Set `LOCATION_TEST_COMPOSE_PROJECT` if the stack uses a custom Compose project name.
+
+## Dispatch
+
+The worker polls PostgreSQL every 350 ms when idle. It claims a due job by locking its order with `FOR UPDATE SKIP LOCKED` and uses Redis GEO to find riders within 5 km of the restaurant, closest first. A rider needs a recent ping, an enabled account, and a free slot. Both live offers and active assignments count toward capacity. A busy rider lock is skipped, so another worker can try the next rider. An offer expires in 30 seconds. The worker then tries the next eligible rider. When it runs out of candidates, it starts a new round after five seconds.
+
+- `GET /api/riders/:id/offers` returns `{"offers":[{"offer_id":"…","order_id":"…"}]}` for the authenticated rider.
+- `POST /api/riders/:id/offers/:offerId/accept` takes no body and returns `offer_id`, `order_id`, and `assignment_id` on success. An expired or resolved offer returns `409`.
+- Order JSON includes `dispatch_status` with `NOT_REQUESTED`, `SEARCHING`, `OFFERED`, `ASSIGNED`, `COMPLETED`, or `CANCELLED`. Accepting an offer leaves the order at `READY` until the rider picks it up.
+- After 60 seconds without a rider ping, the worker releases a pre-pickup assignment and requeues the order. After pickup it keeps the assignment and records one alert. Admins can view recent alerts at `GET /api/ops/dispatch-alerts`.
+
+Acceptance locks the order, then the rider. It checks the deadline against PostgreSQL's wall clock after acquiring the locks, so waiting for a lock cannot extend an offer. A partial unique index prevents multiple active assignments for an order. When a worker exits mid-job, PostgreSQL rolls back the transaction and makes the job available again.
+
+To run the dispatch race suite, use an isolated Compose project with `ENABLE_EVAL=true`, seeded admin credentials, and `PAYMENT_WEBHOOK_SECRET=whsec_aiopen_r2_test`. Start it with `docker compose -p tomato-dispatch-test up --build --detach --wait --scale worker=2`. In the test shell, set `DISPATCH_TEST_URL` to its local API URL, `DISPATCH_TEST_COMPOSE_PROJECT=tomato-dispatch-test`, and the matching `ADMIN_EMAIL` and `ADMIN_PASSWORD`. Run `npm test -- tests/dispatch.integration.test.ts`.
 
 ## Develop with Node.js
 

@@ -56,6 +56,19 @@ end
 return #stale
 `;
 
+const presence =
+  redisClockMs +
+  `
+local online = {}
+for i = 2, #ARGV do
+  local lastSeen = redis.call('ZSCORE', KEYS[1], ARGV[i])
+  if lastSeen and tonumber(lastSeen) > now - tonumber(ARGV[1]) then
+    online[#online + 1] = ARGV[i]
+  end
+end
+return online
+`;
+
 export function createRiderLocations(redis: Redis) {
   function script<Reply>(source: string, keys: string[], args: string[]) {
     return redis.sendCommand<Reply>(
@@ -104,6 +117,16 @@ export function createRiderLocations(redis: Redis) {
         removeStale,
         [geoKey, presenceKey, latestKey],
         [String(offlineAfterMs), "256"],
+      );
+    },
+
+    async online(ids: string[]) {
+      return new Set(
+        await script<string[]>(
+          presence,
+          [presenceKey],
+          [String(offlineAfterMs), ...ids],
+        ),
       );
     },
   };

@@ -11,9 +11,11 @@ import {
   orders,
   outboxEvents,
   restaurants,
+  riderOffers,
   users,
 } from "../../infrastructure/schema.js";
 import { type Actor, requireOwner } from "../auth/security.js";
+import { queueDispatch } from "../dispatch/service.js";
 import { ApiError } from "../http/errors.js";
 import type { CreateOrder, OrderStatus } from "./contracts.js";
 import { checkTransition } from "./state-machine.js";
@@ -29,6 +31,7 @@ function orderResponse(order: Order, items: LineItem[]) {
     restaurant_id: order.restaurantId,
     status: order.status,
     payment_status: order.paymentStatus,
+    dispatch_status: order.dispatchStatus,
     total: order.total,
     currency: "INR",
     delivery_location: { lat: order.deliveryLat, lng: order.deliveryLng },
@@ -67,6 +70,7 @@ async function recordChange(
       order_id: order.id,
       version: order.version,
       status: order.status,
+      dispatch_status: order.dispatchStatus,
       previous_status: previousStatus,
     },
   });
@@ -114,7 +118,11 @@ export function createOrder(
           "This idempotency key was used for a different order request.",
         );
       }
-      return previous.response as ReturnType<typeof orderResponse>;
+      const response = previous.response as ReturnType<typeof orderResponse>;
+      return {
+        ...response,
+        dispatch_status: response.dispatch_status ?? "NOT_REQUESTED",
+      };
     }
 
     const [restaurant] = await tx
@@ -280,6 +288,14 @@ export function changeOrderStatus(
       .update(orders)
       .set({
         status,
+        dispatchStatus:
+          status === "READY"
+            ? "SEARCHING"
+            : status === "CANCELLED"
+              ? "CANCELLED"
+              : status === "DELIVERED"
+                ? "COMPLETED"
+                : current.dispatchStatus,
         paymentStatus:
           status === "CANCELLED" && current.paymentStatus === "SUCCEEDED"
             ? "REFUND_PENDING"
@@ -291,11 +307,15 @@ export function changeOrderStatus(
       .returning();
 
     if (status === "READY") {
-      await tx
-        .insert(dispatchJobs)
-        .values({ orderId: id, type: "DISPATCH_ORDER" });
+      await queueDispatch(tx, id);
     }
     if (status === "CANCELLED") {
+      await tx
+        .update(riderOffers)
+        .set({ status: "CANCELLED" })
+        .where(
+          and(eq(riderOffers.orderId, id), eq(riderOffers.status, "PENDING")),
+        );
       await tx
         .update(dispatchJobs)
         .set({ status: "CANCELLED", leaseUntil: null })

@@ -5,7 +5,8 @@ import { createApp } from "./app.js";
 import { loadConfig } from "./config/env.js";
 import { createServices } from "./infrastructure/services.js";
 import { authRoutes } from "./modules/auth/routes.js";
-import { createJwt } from "./modules/auth/security.js";
+import { createJwt, requireRole } from "./modules/auth/security.js";
+import { listDispatchAlerts } from "./modules/dispatch/offline.js";
 import { evaluationRoutes } from "./modules/evaluation/routes.js";
 import { orderRoutes } from "./modules/orders/routes.js";
 import { paymentRoutes } from "./modules/payments/routes.js";
@@ -23,7 +24,17 @@ api.use("/auth", authRoutes(services.db, jwt));
 api.use("/orders", orderRoutes(services.db, jwt, config.ENABLE_EVAL));
 api.use("/payments", paymentRoutes(services.db, config.PAYMENT_WEBHOOK_SECRET));
 api.use("/restaurants", restaurantRoutes(services.db, jwt));
-api.use("/riders", riderRoutes(locations, jwt));
+api.use("/riders", riderRoutes(services.db, locations, jwt));
+api.get(
+  "/ops/dispatch-alerts",
+  jwt.authenticate,
+  requireRole("admin"),
+  async (_req, res) => {
+    res
+      .set("Cache-Control", "no-store")
+      .json({ alerts: await listDispatchAlerts(services.db) });
+  },
+);
 if (config.ENABLE_EVAL)
   api.use("/eval", evaluationRoutes(services.db, jwt, locations));
 

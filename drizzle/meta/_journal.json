@@ -36,6 +36,13 @@
       "when": 1798218800569,
       "tag": "0004_phase_5_rider_search",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1798359846248,
+      "tag": "0005_phase_7_dispatch",
+      "breakpoints": true
     }
   ]
 }
