@@ -170,6 +170,44 @@ Local intent routing works without a key. Set both `OPENAI_API_KEY` and `SUPPORT
 
 To run the support integration suite, enable evaluator access, seed the admin, and set `SUPPORT_TEST_URL`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, and `PAYMENT_WEBHOOK_SECRET` to match the test stack. Set `SUPPORT_TEST_COMPOSE_PROJECT` for a custom Compose project. Run `npm test -- tests/support.integration.test.ts`.
 
+## Dispatch simulator
+
+The simulator defaults to 200 orders, 100 moving riders, and a 120-second load window. It provisions evaluator actors, creates and pays orders, marks them ready, and drives rider location, offer acceptance, pickup, and delivery through the HTTP API. The workload uses four-second waves across up to ten restaurant locations. Riders ping every five seconds and race duplicate acceptance requests for every tenth order. Pickup and delivery times are shortened for the benchmark.
+
+Use a fresh local Compose project for each run so riders from an earlier run cannot receive offers for the current workload. In PowerShell, start the stack with evaluator access and the mock webhook enabled.
+
+```powershell
+$env:ENABLE_EVAL = 'true'
+$env:PAYMENT_WEBHOOK_SECRET = 'whsec_aiopen_r2_test'
+docker compose -p tomato-sim-200 up --build --detach --wait --scale worker=2
+npm run simulate -- --compose-project tomato-sim-200
+```
+
+After that run, stop its stack and use a new project for the 300-order run.
+
+```powershell
+docker compose -p tomato-sim-200 stop
+docker compose -p tomato-sim-300 up --detach --wait --scale worker=2
+npm run simulate -- --compose-project tomato-sim-300 --orders 300 --riders 100 --duration-seconds 120
+```
+
+Use `--api-url` if the stack's API listens on a port other than 3000. Supply `PAYMENT_WEBHOOK_SECRET` to the simulator when the stack uses a different signing secret.
+
+The JSON report separates events completed inside the load window from final totals after a delivery drain of up to 20 seconds. The PostgreSQL audit reports p50, p95, p99, and maximum time from `READY` to first offer and first accepted assignment. It checks assignment histories for overlapping intervals on the same order and intervals in which a rider exceeded capacity, including assignments that ended during the run. A sequential reassignment is valid. The simulator exits with a nonzero status if a workload misses its assignment target, produces request errors, fails a duplicate-acceptance race, or violates an audited invariant.
+
+Local Docker Compose results with two workers, 100 moving riders, and capacity two per rider:
+
+| Metric                                     |                 200 orders |                   300 orders |
+| ------------------------------------------ | -------------------------: | ---------------------------: |
+| Assigned within 120 seconds                |                        200 |                          300 |
+| READY to first offer, p95                  |                     354 ms |                       374 ms |
+| READY to assignment, p50 / p95 / p99 / max | 567 / 914 / 964 / 1,013 ms | 581 / 962 / 1,025 / 1,038 ms |
+| Double-assigned orders                     |                          0 |                            0 |
+| Rider capacity violations                  |                          0 |                            0 |
+| Duplicate acceptance attempts rejected     |                    20 / 20 |                      30 / 30 |
+
+In the 300-order run, 282 deliveries completed inside the 120-second window. The remaining 18 completed during the drain, for a run duration of 128.3 seconds after actor setup.
+
 ## Develop with Node.js
 
 Use Node.js 24 and point `.env` at accessible PostgreSQL and Redis instances. Copy `.env.example` to `.env` as a starting point.
