@@ -72,6 +72,38 @@ On the evaluation deployment, enable `ENABLE_EVAL=true`. The endpoint accepts th
 
 To run the live auth integration tests, start a stack with eval enabled and an admin seeded. Set `AUTH_TEST_URL`, `ADMIN_EMAIL`, and `ADMIN_PASSWORD` in the test process, then run `npm test -- tests/auth.integration.test.ts`. CI runs these checks against a fresh Compose stack.
 
+## Test logins
+
+| Role       | Email                | Password                |
+| ---------- | -------------------- | ----------------------- |
+| Customer   | `<customer-email>`   | `<customer-password>`   |
+| Restaurant | `<restaurant-email>` | `<restaurant-password>` |
+| Rider      | `<rider-email>`      | `<rider-password>`      |
+| Admin      | `<admin-email>`      | `<admin-password>`      |
+
+The evaluator hook returns bearer tokens for synthetic customers, restaurants, and riders.
+
+## Feature status
+
+| Feature                                                                | Status                                                |
+| ---------------------------------------------------------------------- | ----------------------------------------------------- |
+| Authentication, authorization, and evaluator actors                    | Implemented                                           |
+| Idempotent order creation and order state machine                      | Implemented                                           |
+| Rider location and offline detection                                   | Implemented                                           |
+| Nearest-rider dispatch, offer expiry, and capacity checks              | Implemented                                           |
+| Live SSE tracking and stop-aware ETA                                   | Implemented                                           |
+| Signed mock payment webhook                                            | Implemented                                           |
+| Grounded order support, keyword fallback, and ops delay classification | Implemented                                           |
+| Gemini intent selection                                                | Implemented and tested with mocked provider responses |
+| Dispatch integration tests and load simulator                          | Implemented                                           |
+| Rate limiting, route-aware batching, and surge-aware assignment        | Not implemented                                       |
+
+## AI usage log
+
+- **Claude** — architecture review, code checks, `ARCHITECTURE.md` draft, and Gemini patch.
+- **Codex** — patch application, pickup-question fallback and regression test, submission documentation, and verification.
+- **Other tools** — `<tool and usage>`
+
 ## Orders
 
 | Endpoint                      | Behavior                                                                                    |
@@ -193,7 +225,7 @@ The response includes an answer, the stored order state, the tracking ETA when a
 
 The classifier measures elapsed time from the stored stage transitions. Its thresholds are 5 minutes for payment or restaurant acceptance, 20 minutes for preparation, 2 minutes for dispatch or reassignment, 10 minutes for pickup, and 30 minutes after pickup. These are support thresholds. A classification can report an overdue stage, expired offers, a prior release, or a stale rider location. If timing is missing, `is_delayed` is `null`.
 
-Local intent routing works without a key. Set both `OPENAI_API_KEY` and `SUPPORT_OPENAI_MODEL` to enable [OpenAI function calling](https://developers.openai.com/api/docs/guides/function-calling) for intent selection. In that mode, the provider receives the question text. The API controls order lookup, authorization, delay classification, and the wording of the answer. Provider errors fall back to local routing.
+Local intent routing works without a key. Set the existing variables `OPENAI_API_KEY` and `SUPPORT_OPENAI_MODEL` to the Gemini API key and `gemini-3.5-flash-lite` to enable Gemini tool selection. The provider receives the question text. The API controls order lookup, authorization, delay classification, and the wording of the answer. Provider errors fall back to local routing.
 
 To run the support integration suite, enable evaluator access, seed the admin, and set `SUPPORT_TEST_URL`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, and `PAYMENT_WEBHOOK_SECRET` to match the test stack. Set `SUPPORT_TEST_COMPOSE_PROJECT` for a custom Compose project. Run `npm test -- tests/support.integration.test.ts`.
 
@@ -286,16 +318,16 @@ The live deployment runs Docker Compose in `/opt/tomato-live` on `tomato-live-vm
 
 Keep these values in a root-readable `/opt/tomato-live/.env` with mode `0600`.
 
-| Variable                                    | Purpose                                                                                          |
-| ------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| `NODE_ENV`                                  | Use `production` on Azure.                                                                       |
-| `API_BIND_ADDRESS`                          | Use `127.0.0.1` behind Nginx.                                                                    |
-| `JWT_SECRET`                                | Deployment-specific signing secret of at least 32 characters.                                    |
-| `POSTGRES_PASSWORD`, `COMPOSE_DATABASE_URL` | Matching PostgreSQL password and connection URL for the Compose database.                        |
-| `ADMIN_EMAIL`, `ADMIN_PASSWORD`             | Seed the initial admin when migrations run.                                                      |
-| `ENABLE_EVAL`                               | Set to `true` for the hackathon evaluator.                                                       |
-| `PAYMENT_WEBHOOK_SECRET`                    | Signing secret for the mock payment webhook.                                                     |
-| `OPENAI_API_KEY`, `SUPPORT_OPENAI_MODEL`    | Enable OpenAI intent selection when both are set. Restart the API container after updating them. |
+| Variable                                    | Purpose                                                                                                   |
+| ------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `NODE_ENV`                                  | Use `production` on Azure.                                                                                |
+| `API_BIND_ADDRESS`                          | Use `127.0.0.1` behind Nginx.                                                                             |
+| `JWT_SECRET`                                | Deployment-specific signing secret of at least 32 characters.                                             |
+| `POSTGRES_PASSWORD`, `COMPOSE_DATABASE_URL` | Matching PostgreSQL password and connection URL for the Compose database.                                 |
+| `ADMIN_EMAIL`, `ADMIN_PASSWORD`             | Seed the initial admin when migrations run.                                                               |
+| `ENABLE_EVAL`                               | Set to `true` for the hackathon evaluator.                                                                |
+| `PAYMENT_WEBHOOK_SECRET`                    | Signing secret for the mock payment webhook.                                                              |
+| `OPENAI_API_KEY`, `SUPPORT_OPENAI_MODEL`    | Gemini API key and model under the existing setting names. Restart the API container after updating them. |
 
 ### Release and migration
 
@@ -317,9 +349,9 @@ curl --fail --retry 10 --retry-delay 3 https://4.224.19.227/ready
 
 Docker and Nginx start at boot. Compose gives the API, worker, PostgreSQL, and Redis the `unless-stopped` restart policy. Restart the VM with `az vm restart --resource-group tomato-live-rg --name tomato-live-vm` on the intended Azure subscription. Wait for public `/ready` and check it again more than 20 seconds later to confirm a fresh worker heartbeat. Use `docker compose ps` and `docker compose logs api worker` on the VM to diagnose startup failures. A routine VM restart keeps the existing database volume.
 
-### Verify OpenAI support
+### Verify Gemini support
 
-After securely setting both OpenAI variables in the VM's `.env`, run `docker compose up -d --wait --no-deps api` from `/opt/tomato-live`. In Swagger, authorize with a customer token and ask “Where is my order?” and “Why is my order late?” for an order that customer owns. Compare the status and delay details with the order record. Confirm that the OpenAI project shows the requests in its usage, or test with a delivery-status paraphrase that the local intent rules return `422` for. The API logs `using local routing` when a provider call fails.
+After deploying the Gemini provider patch, configure the two provider settings securely and run `docker compose up -d --wait --no-deps api` from `/opt/tomato-live`. In Swagger, authorize with a customer token and ask “Where is my order?” and “Why is my order late?” for an order that customer owns. Compare the status and delay details with the order record. Check the Gemini project for provider activity. The API logs `using local routing` when a provider call fails.
 
 ### Render alternative
 

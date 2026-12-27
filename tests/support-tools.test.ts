@@ -11,17 +11,31 @@ const options = {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("support tool selection", () => {
+  it("routes pickup questions about an order and rejects unrelated pickup questions locally", async () => {
+    const select = createSupportToolSelector(
+      { OPENAI_API_KEY: undefined, SUPPORT_OPENAI_MODEL: undefined },
+      logger,
+    );
+    expect(await select("Has my food been picked up?")).toBe(
+      "get_order_status",
+    );
+    expect(await select("Has my laundry been picked up?")).toBe(
+      "unsupported_question",
+    );
+  });
+
   it("accepts an allowed no-argument tool call and ignores generated answer text", async () => {
     const provider = vi.fn<typeof fetch>().mockResolvedValue(
       Response.json({
-        output: [
+        choices: [
           {
-            type: "message",
-            content: [
-              { type: "output_text", text: "Your order was delivered." },
-            ],
+            message: {
+              content: "Your order was delivered.",
+              tool_calls: [
+                { function: { name: "get_order_status", arguments: "{}" } },
+              ],
+            },
           },
-          { type: "function_call", name: "get_order_status", arguments: "{}" },
         ],
       }),
     );
@@ -31,13 +45,12 @@ describe("support tool selection", () => {
     expect(await select(question)).toBe("get_order_status");
     expect(provider).toHaveBeenCalledTimes(1);
     const [url, request] = provider.mock.calls[0];
-    expect(url).toBe("https://api.openai.com/v1/responses");
+    expect(url).toBe(
+      "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+    );
     expect(JSON.parse(String(request?.body))).toMatchObject({
-      input: question,
       model: options.SUPPORT_OPENAI_MODEL,
-      store: false,
       tool_choice: "required",
-      parallel_tool_calls: false,
     });
   });
 
@@ -46,11 +59,18 @@ describe("support tool selection", () => {
       .fn<typeof fetch>()
       .mockResolvedValueOnce(
         Response.json({
-          output: [
+          choices: [
             {
-              type: "function_call",
-              name: "get_order_status",
-              arguments: '{"order_id":"other-order"}',
+              message: {
+                tool_calls: [
+                  {
+                    function: {
+                      name: "get_order_status",
+                      arguments: '{"order_id":"other-order"}',
+                    },
+                  },
+                ],
+              },
             },
           ],
         }),
