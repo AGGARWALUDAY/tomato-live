@@ -74,12 +74,11 @@ To run the live auth integration tests, start a stack with eval enabled and an a
 
 ## Test logins
 
-| Role       | Email                | Password                |
-| ---------- | -------------------- | ----------------------- |
-| Customer   | `<customer-email>`   | `<customer-password>`   |
-| Restaurant | `<restaurant-email>` | `<restaurant-password>` |
-| Rider      | `<rider-email>`      | `<rider-password>`      |
-| Admin      | `<admin-email>`      | `<admin-password>`      |
+| Role              | How to sign in                                     |
+| ----------------- | -------------------------------------------------- |
+| Customer          | `demo@example.com` / `TomatoDemo-cf4e7b38072a400f` |
+| Restaurant, Rider | Tokens from `POST /api/eval/actors`                |
+| Admin             | Available on request                               |
 
 The evaluator hook returns bearer tokens for synthetic customers, restaurants, and riders.
 
@@ -102,7 +101,6 @@ The evaluator hook returns bearer tokens for synthetic customers, restaurants, a
 
 - **Claude** — architecture review, code checks, `ARCHITECTURE.md` draft, and Gemini patch.
 - **Codex** — patch application, pickup-question fallback and regression test, submission documentation, and verification.
-- **Other tools** — `<tool and usage>`
 
 ## Orders
 
