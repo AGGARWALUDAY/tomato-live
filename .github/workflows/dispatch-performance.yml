@@ -1,0 +1,43 @@
+name: Dispatch performance
+
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      COMPOSE_PROJECT_NAME: tomato-dispatch-perf
+      ENABLE_EVAL: "true"
+      PAYMENT_WEBHOOK_SECRET: whsec_aiopen_r2_test
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Start the benchmark stack
+        run: |
+          docker compose up --build --detach --wait --scale worker=2
+          curl --fail --silent --show-error --retry 15 --retry-delay 2 http://127.0.0.1:3000/ready
+      - name: Run the 300-order benchmark
+        run: |
+          set -o pipefail
+          npm run --silent simulate -- --orders 300 --riders 100 --duration-seconds 120 | tee dispatch-benchmark.json
+      - name: Upload the benchmark report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dispatch-benchmark
+          path: dispatch-benchmark.json
+          if-no-files-found: ignore
+      - name: Print service logs on failure
+        if: failure()
+        run: docker compose logs --no-color
+      - name: Stop the benchmark stack
+        if: always()
+        run: docker compose down -v

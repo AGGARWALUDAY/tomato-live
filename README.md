@@ -10,6 +10,19 @@ The evaluation API and dispatch worker run on an Azure Ubuntu VM in Central Indi
 - [Swagger API docs](https://4.224.19.227/docs/)
 - [Readiness and worker heartbeat](https://4.224.19.227/ready) checks PostgreSQL, Redis, and a worker heartbeat within the last 20 seconds.
 
+## Architecture
+
+```mermaid
+flowchart LR
+    Customers["Customers and evaluator"] -->|HTTPS requests| API["Express API"]
+    Riders -->|Location pings and offer acceptance| API
+    API -->|SSE snapshots and updates| Customers
+    API -->|Orders, assignments, jobs and outbox| PG[("PostgreSQL")]
+    API <-->|GEO fixes, presence and Pub/Sub| Redis[("Redis")]
+    Worker["Dispatch and outbox worker"] <-->|Claims, offers and heartbeat| PG
+    Worker <-->|Nearest riders, presence and notifications| Redis
+```
+
 ## Run locally
 
 With Docker and the Compose plugin running, start the stack from the repository root.
@@ -134,7 +147,11 @@ The worker polls PostgreSQL every 350 ms when idle. It claims a due job by locki
 - Order JSON includes `dispatch_status` with `NOT_REQUESTED`, `SEARCHING`, `OFFERED`, `ASSIGNED`, `COMPLETED`, or `CANCELLED`. Accepting an offer leaves the order at `READY` until the rider picks it up.
 - After 60 seconds without a rider ping, the worker releases a pre-pickup assignment and requeues the order. After pickup it keeps the assignment and records one alert. Admins can view recent alerts at `GET /api/ops/dispatch-alerts`.
 
-Acceptance locks the order, then the rider. It checks the deadline against PostgreSQL's wall clock after acquiring the locks, so waiting for a lock cannot extend an offer. A partial unique index prevents multiple active assignments for an order. When a worker exits mid-job, PostgreSQL rolls back the transaction and makes the job available again.
+### Transaction boundaries
+
+The API commits `READY`, order history, the outbox event, and the dispatch job in one transaction. A worker claims a due job by locking its order with `FOR UPDATE SKIP LOCKED`. It locks the selected rider, rechecks capacity, and commits the offer and its next deadline together. A worker that exits mid-job releases its locks when PostgreSQL rolls back the transaction.
+
+Acceptance locks the order, then the rider. It checks `clock_timestamp()` after taking both locks, then commits the offer acceptance, active assignment, and dispatch status together. A partial unique index protects the one-active-assignment rule. Pickup, cancellation, expiry, and offline reconciliation all use the same order lock to serialize competing changes.
 
 To run the dispatch race suite, use an isolated Compose project with `ENABLE_EVAL=true`, seeded admin credentials, and `PAYMENT_WEBHOOK_SECRET=whsec_aiopen_r2_test`. Start it with `docker compose -p tomato-dispatch-test up --build --detach --wait --scale worker=2`. In the test shell, set `DISPATCH_TEST_URL` to its local API URL, `DISPATCH_TEST_COMPOSE_PROJECT=tomato-dispatch-test`, and the matching `ADMIN_EMAIL` and `ADMIN_PASSWORD`. Run `npm test -- tests/dispatch.integration.test.ts`.
 
@@ -153,7 +170,9 @@ event: location
 data: {"order_id":"11111111-1111-4111-8111-111111111111","version":5,"status":"PICKED_UP","payment_status":"SUCCEEDED","dispatch_status":"ASSIGNED","rider_id":"22222222-2222-4222-8222-222222222222","rider_location":{"lat":19.076,"lng":72.8777,"last_seen_at":"2026-01-01T12:00:00.000Z","sequence":42},"eta_seconds":480,"remaining_stops":2}
 ```
 
-The ETA follows the planned stop sequence. Pending pickups come first, then deliveries, each in assignment order. Completed pickups and deliveries are removed as the rider progresses. The estimate sums each leg through the customer's delivery using straight-line distance with a 1.25 road-distance factor, a speed of 20 km/h, and dwell time at earlier stops. Other customers' stops affect the estimate and stop count. Location and ETA are `null` when a rider fix is unavailable or 60 seconds old. A delivered order reports an ETA and stop count of zero.
+### ETA assumptions
+
+Pending pickups come first, then deliveries, each in assignment order. Completed pickups and deliveries are removed as the rider progresses. The estimate sums all remaining legs through the customer's delivery, including earlier stops for the rider's other orders. Each leg uses straight-line distance multiplied by 1.25 and a fixed speed of 20 km/h. It adds 60 seconds for each earlier pickup and 30 seconds for each earlier drop-off. This is a distance-based estimate with fixed travel and dwell assumptions. Location and ETA are `null` when a rider fix is unavailable or 60 seconds old. A delivered order reports an ETA and stop count of zero.
 
 Use streaming `fetch` in browsers to send the bearer header. On reconnect, read the fresh snapshot. A stream sends a keep-alive comment every 15 seconds and closes after delivery or cancellation. Redis carries change notifications, and the API reads current state with short PostgreSQL queries. The worker publishes committed order changes from the outbox. Set your HTTPS reverse proxy to pass the stream through without buffering.
 
@@ -201,7 +220,9 @@ npm run simulate -- --compose-project tomato-sim-300 --orders 300 --riders 100 -
 
 Use `--api-url` if the stack's API listens on a port other than 3000. Supply `PAYMENT_WEBHOOK_SECRET` to the simulator when the stack uses a different signing secret.
 
-The JSON report separates events completed inside the load window from final totals after a delivery drain of up to 20 seconds. The PostgreSQL audit reports p50, p95, p99, and maximum time from `READY` to first offer and first accepted assignment. It checks assignment histories for overlapping intervals on the same order and intervals in which a rider exceeded capacity, including assignments that ended during the run. A sequential reassignment is valid. The simulator exits with a nonzero status if a workload misses its assignment target, produces request errors, fails a duplicate-acceptance race, or violates an audited invariant.
+The JSON report separates events completed inside the load window from final totals after a delivery drain of up to 20 seconds. The PostgreSQL audit reports p50, p95, p99, and maximum time from `READY` to first offer and first accepted assignment. It checks assignment histories for overlapping intervals on the same order and intervals in which a rider exceeded capacity, including assignments that ended during the run. A sequential reassignment is valid. The simulator exits with a nonzero status if a workload misses its assignment target, produces request errors, sees unexpected offer conflicts, fails a duplicate-acceptance race, or violates an audited invariant.
+
+For a repeatable CI run, open **Actions → Dispatch performance → Run workflow**. It creates a fresh stack with two workers, runs the 300-order scenario, and uploads `dispatch-benchmark.json` as the `dispatch-benchmark` artifact when the simulator emits a report.
 
 Local Docker Compose results with two workers, 100 moving riders, and capacity two per rider:
 
@@ -215,6 +236,27 @@ Local Docker Compose results with two workers, 100 moving riders, and capacity t
 | Duplicate acceptance attempts rejected     |                    20 / 20 |                      30 / 30 |
 
 In the 300-order run, 282 deliveries completed inside the 120-second window. The remaining 18 completed during the drain, for a run duration of 128.3 seconds after actor setup.
+
+Excerpt from the 300-order simulator report:
+
+```json
+{
+  "passed": true,
+  "requestedOrders": 300,
+  "assignedInWindow": 300,
+  "unexpectedOfferConflicts": 0,
+  "audit": {
+    "readyToFirstAssignmentMs": {
+      "p50": 581,
+      "p95": 962,
+      "p99": 1025,
+      "max": 1038
+    },
+    "doubleAssignedOrders": 0,
+    "capacityViolations": 0
+  }
+}
+```
 
 ## Develop with Node.js
 
@@ -236,12 +278,49 @@ npm test
 npm run build
 ```
 
-## Deploy
+## Deploy on Azure
 
-The [Render Blueprint](render.yaml) defines an always-on HTTPS API and background worker, private PostgreSQL, and private Redis-compatible Key Value. The API's pre-deploy step applies migrations and seeds the admin. The Blueprint uses paid services. Connect the repository to the intended Render workspace, review the plan, and provide `ADMIN_EMAIL`, `ADMIN_PASSWORD`, and the evaluator's `PAYMENT_WEBHOOK_SECRET` at creation. Verify the provisioned HTTPS URL with `/ready` and `/docs/` before recording it as the live deployment. [Render Blueprint documentation](https://render.com/docs/blueprint-spec)
+The live deployment runs Docker Compose in `/opt/tomato-live` on `tomato-live-vm` in the `tomato-live-rg` resource group. Nginx terminates HTTPS and forwards requests to the API on `127.0.0.1:3000` with SSE buffering disabled. PostgreSQL and Redis are on the private Compose network. The public firewall allows TCP 80 and 443.
 
-Run the same image with `node dist/server.js` for the web process and `node dist/worker.js` for the background process. Run `node dist/migrate.js` once per release before starting the new processes. Supply `DATABASE_URL` and `REDIS_URL` through deployment secrets and keep both processes on always-on compute.
+### Deployment environment
 
-On a VPS with Compose, set `POSTGRES_PASSWORD` and the matching `COMPOSE_DATABASE_URL` before first boot. Keep PostgreSQL and Redis on the private container network. Place an HTTPS reverse proxy in front of the loopback API port. Use `/health` for API liveness and monitor `/ready` for dependency or worker failures. Disable response buffering on the tracking route.
+Keep these values in a root-readable `/opt/tomato-live/.env` with mode `0600`.
 
-GitHub Actions checks formatting, types, tests, and the build, then starts the container stack and verifies readiness and authentication. The evaluation submission requires a public repository created after the brief unlock and an always-on HTTPS deployment.
+| Variable                                    | Purpose                                                                                          |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `NODE_ENV`                                  | Use `production` on Azure.                                                                       |
+| `API_BIND_ADDRESS`                          | Use `127.0.0.1` behind Nginx.                                                                    |
+| `JWT_SECRET`                                | Deployment-specific signing secret of at least 32 characters.                                    |
+| `POSTGRES_PASSWORD`, `COMPOSE_DATABASE_URL` | Matching PostgreSQL password and connection URL for the Compose database.                        |
+| `ADMIN_EMAIL`, `ADMIN_PASSWORD`             | Seed the initial admin when migrations run.                                                      |
+| `ENABLE_EVAL`                               | Set to `true` for the hackathon evaluator.                                                       |
+| `PAYMENT_WEBHOOK_SECRET`                    | Signing secret for the mock payment webhook.                                                     |
+| `OPENAI_API_KEY`, `SUPPORT_OPENAI_MODEL`    | Enable OpenAI intent selection when both are set. Restart the API container after updating them. |
+
+### Release and migration
+
+From an Azure Run Command shell or an authorized VM shell with Docker access, check out the release commit and build it. Run migrations before starting the new processes. Execute the commands in order and stop if any command fails.
+
+```bash
+cd /opt/tomato-live
+git fetch origin main
+git checkout --detach <release-commit>
+docker compose build
+docker compose up -d --wait postgres redis
+docker compose stop api worker
+docker compose up --no-deps --force-recreate --exit-code-from migrate migrate
+docker compose up -d --wait --no-deps api worker
+curl --fail --retry 10 --retry-delay 3 https://4.224.19.227/ready
+```
+
+### Restart verification
+
+Docker and Nginx start at boot. Compose gives the API, worker, PostgreSQL, and Redis the `unless-stopped` restart policy. Restart the VM with `az vm restart --resource-group tomato-live-rg --name tomato-live-vm` on the intended Azure subscription. Wait for public `/ready` and check it again more than 20 seconds later to confirm a fresh worker heartbeat. Use `docker compose ps` and `docker compose logs api worker` on the VM to diagnose startup failures. A routine VM restart keeps the existing database volume.
+
+### Verify OpenAI support
+
+After securely setting both OpenAI variables in the VM's `.env`, run `docker compose up -d --wait --no-deps api` from `/opt/tomato-live`. In Swagger, authorize with a customer token and ask “Where is my order?” and “Why is my order late?” for an order that customer owns. Compare the status and delay details with the order record. Confirm that the OpenAI project shows the requests in its usage, or test with a delivery-status paraphrase that the local intent rules return `422` for. The API logs `using local routing` when a provider call fails.
+
+### Render alternative
+
+The [Render Blueprint](render.yaml) is an alternative for paid hosting with a separate API, worker, PostgreSQL, and Redis-compatible Key Value. Its pre-deploy step applies database migrations. [Render Blueprint documentation](https://render.com/docs/blueprint-spec)

@@ -370,6 +370,7 @@ async function run(config: NonNullable<ReturnType<typeof options>>) {
     audit.doubleAssignedOrders === 0 &&
     audit.capacityViolations === 0 &&
     duplicateSuccesses === 0 &&
+    unexpectedOfferConflicts === 0 &&
     duplicateAttempts === duplicateConflicts &&
     audit.outsideSimulatedRiderAssignments === 0 &&
     movingRiders === config.riders;
